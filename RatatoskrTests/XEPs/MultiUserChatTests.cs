@@ -233,6 +233,49 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region APresenceThatSaysNothingAboutItsOccupant_IsStillSomebodyThere(extension)
+
+        /// <summary>
+        /// An occupant whose presence comes without an <c>&lt;item/&gt;</c>, or
+        /// without the whole <c>&lt;x/&gt;</c>, is present all the same.
+        /// </summary>
+        /// <remarks>
+        /// Section 7.2.2 has the service say role and affiliation, so this is a
+        /// room that does not keep to it - and what it writes is not ours to
+        /// decide. The fallback for it had been there from the start and never
+        /// ran: <c>info?.Item with { ... } ?? ...</c> copies first and falls
+        /// back second, so the missing item ended in a NullReferenceException.
+        /// The compiler had said so all along, as a warning.
+        /// </remarks>
+        [TestCase("")]
+        [TestCase("<x xmlns='http://jabber.org/protocol/muc#user'/>")]
+        public async Task APresenceThatSaysNothingAboutItsOccupant_IsStillSomebodyThere(String extension)
+        {
+
+            var outcome = await JoinAsync();
+
+            Assert.That(await Deliver(XElement.Parse(
+                                  $"<presence xmlns='jabber:client' from='{Room}/carol' to='me@example/home'>" +
+                                      $"<show>away</show>{extension}" +
+                                  "</presence>")),
+                        Is.True,
+                        "it came from the room and is therefore the room's");
+
+            var carol = outcome.Room!.Get("carol");
+
+            Assert.That(carol, Is.Not.Null, "she is in the room, whatever else was left out");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(carol!.Role,        Is.EqualTo(MucRole.None),        "nothing was said, so nothing is claimed");
+                Assert.That(carol.Affiliation,  Is.EqualTo(MucAffiliation.None));
+                Assert.That(carol.Show,         Is.EqualTo("away"));
+            });
+
+        }
+
+        #endregion
+
         #region AnAssignedNicknameIsTheOneThatHolds()
 
         /// <summary>

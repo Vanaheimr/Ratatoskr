@@ -843,9 +843,12 @@ public sealed class MucManager
 
         }
 
-        // Everything else is somebody being present.
-        var occupant = info?.Item with { Nick = nick }
-                           ?? new MucOccupant(nick, MucAffiliation.None, MucRole.None,
+        // Everything else is somebody being present. Asked before it is copied:
+        // 'info?.Item with { ... } ?? ...' copies first, and copying nothing is
+        // a NullReferenceException rather than the fallback beside it.
+        var occupant = info?.Item is { } item
+                           ? item with { Nick = nick }
+                           : new MucOccupant(nick, MucAffiliation.None, MucRole.None,
                                               Show:    presence.ChildValue("show"),
                                               Status:  presence.ChildValue("status"));
 
