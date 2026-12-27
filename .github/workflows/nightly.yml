@@ -67,8 +67,9 @@ jobs:
 
       # Same side-by-side checkout as ci.yml: Ratatoskr.csproj and
       # RatatoskrTests.csproj reference ..\..\Hermod\... — a SIBLING directory —
-      # and Hermod in turn reaches for ..\..\Styx the same way. Neither is
-      # pinned; both come as their default branch has them, which is master.
+      # and Hermod in turn reaches for ..\..\Styx the same way, and Styx for
+      # ..\..\MetrologicalCBOR.NET. None is pinned; all come as their
+      # default branch has them, which is master.
       - uses: actions/checkout@v7
         with:
           path: Ratatoskr
@@ -83,9 +84,14 @@ jobs:
           repository: Vanaheimr/Styx
           path: Styx
 
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/MetrologicalCBOR.NET
+          path: MetrologicalCBOR.NET
+
       # The premise of the run, written down. On a night that goes red without
-      # a commit here, the first question is which of the two libraries
-      # underneath moved, and the answer is otherwise a `git log` against two
+      # a commit here, the first question is which of the three libraries
+      # underneath moved, and the answer is otherwise a `git log` against three
       # repositories at a guessed time of day. `shell: bash` so one script
       # serves both legs — the Windows default is PowerShell, where
       # `>> "$GITHUB_STEP_SUMMARY"` is a parse error rather than a redirection.
@@ -101,8 +107,8 @@ jobs:
           {
             echo "### Revisions under test (${{ matrix.leg }})"
             echo '```'
-            for r in Ratatoskr Hermod Styx; do
-              printf '%-10s %s\n' "$r" "$(git -C "$r" log -1 --format='%H  %ci  %s')"
+            for r in Ratatoskr Hermod Styx MetrologicalCBOR.NET; do
+              printf '%-20s %s\n' "$r" "$(git -C "$r" log -1 --format='%H  %ci  %s')"
             done
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -117,16 +123,16 @@ jobs:
 
       # The same set the gate runs, and the same numbers it owes:
       #
-      #   windows-latest       1290 tests, 1287 passed, 3 skipped
-      #   debian-13-container  1290 tests, 1289 passed, 1 skipped
+      #   windows-latest       1451 tests, 1448 passed, 3 skipped
+      #   debian-13-container  1451 tests, 1450 passed, 1 skipped
       #
-      # Measured at 953a01d, as in the gate, and named there for the same
+      # Measured on 27 Dec 2026, as in the gate, and dated there for the same
       # reason.
       #
       # The shared skip is a property that only exists in STARTTLS operation;
       # the two extra on Windows are the file modes, which that platform cannot
       # answer. Fatal: a red here is a real regression, whether it came from
-      # this repository or from one of the two underneath it.
+      # this repository or from one of the three underneath it.
       #
       # A longer timeout than the gate's on purpose. The gate is a merge
       # waiting, so a suite that hangs should be cut off early; a night is not
