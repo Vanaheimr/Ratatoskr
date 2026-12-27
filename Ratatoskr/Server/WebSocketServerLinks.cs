@@ -435,7 +435,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // Connection gone - the abort below wakes any waiting party.
             }
 
-            stream.AbortAsync("The verification connection has ended");
+            await stream.AbortAsync("The verification connection has ended");
 
         }
 
@@ -530,7 +530,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // anyway.
                 if (!await stream.WaitUntilAuthenticatedAsync(OutboundHandshakeTimeout, cancellationToken))
                 {
-                    stream.AbortAsync("The dialback was not completed");
+                    await stream.AbortAsync("The dialback was not completed");
                     DropOutbound(remoteDomain, slot);
                     return null;
                 }
@@ -616,7 +616,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // Socket gone - the stream learns of it below through the abort.
             }
 
-            stream.AbortAsync("The outgoing WebSocket connection has ended");
+            await stream.AbortAsync("The outgoing WebSocket connection has ended");
             DropOutbound(remoteDomain, slot);
 
             try { socket.Dispose(); }
@@ -746,9 +746,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                         _streams.Remove(connection, out stream);
                     }
 
-                    stream?.AbortAsync("The incoming WebSocket connection has ended");
-
-                    return Task.CompletedTask;
+                    return stream?.AbortAsync("The incoming WebSocket connection has ended")
+                               ?? Task.CompletedTask;
 
                 };
 
@@ -885,7 +884,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
                     if (link is not null)
                     {
-                        link.Stream.AbortAsync("The server is shutting down");
+                        await link.Stream.AbortAsync("The server is shutting down");
                         try { link.Socket.Dispose(); }
                         catch { /* never mind */ }
                     }

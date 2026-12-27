@@ -17,6 +17,7 @@
 
 #region Usings
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Xml.Linq;
 
@@ -241,7 +242,7 @@ public sealed class DiscoManager
     private bool TryClaim<T>(Dictionary<string, (TaskCompletionSource<T> Tcs, string Target)> open,
                              string                                                          id,
                              string?                                                         from,
-                             out TaskCompletionSource<T>?                                    tcs)
+                             [NotNullWhen(true)] out TaskCompletionSource<T>?                tcs)
     {
 
         tcs = null;

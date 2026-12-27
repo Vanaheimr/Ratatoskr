@@ -2240,7 +2240,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                                         $"'{Type}' is neither.", nameof(Type));
 
         var id      = $"iq-{Interlocked.Increment(ref _messageIdCounter)}-{Guid.NewGuid():N}";
-        var toAttr  = To is not null ? $" to='{XmlEscaping.Escape(To.ToString())}'" : "";
+        var toAttr  = To is not null ? $" to='{XmlEscaping.Escape(To.Value.ToString())}'" : "";
 
         return await SendIqAsync(
                    id,

@@ -11,7 +11,7 @@ a nightly to reach for. What it adds is the calendar. **CI** only fires on a
 push here, and a push to Hermod or Styx is not one: build against their master,
 as both workflows do, and a break made over there waits for the next commit in
 this repository and then arrives looking like that commit's fault. **Nightly**
-asks the same question every night and writes the three revisions it asked it
+asks the same question every night and writes the four revisions it asked it
 of into the run summary. It also simply runs a thousand asynchronous checks
 again, which is how a test that fails one time in twenty is found.
 
@@ -384,7 +384,7 @@ no `host-meta`. Whoever does not want it gives the URL, e.g. for Prosody:
 | SASLprep (RFC 4013) | ✅ Complete: mapping, NFKC, prohibited tables, unassigned code points and the bidi rules; checked against the example table from §3 |
 | Channel binding — `tls-server-end-point` (RFC 5929 §4.1) | ✅ Both sides, announced per XEP-0440. MD5 and SHA-1 signatures promoted to SHA-256; a certificate whose signature carries no readable hash (Ed25519, Ed448, RSASSA-PSS) gets no binding rather than a guessed one |
 | Channel binding — `tls-unique` (RFC 5929 §3) | ❌ Not offered — TLS 1.2 and below only, undefined under TLS 1.3 |
-| Channel binding — `tls-exporter` (RFC 9266) | ❌ Blocked on the platform: .NET exposes no `ExportKeyingMaterial` on `SslStream` — not in .NET 10 (reference assembly 10.0.11) and not in .NET 11 either (reference assembly 11.0.0, checked 11 Nov 2026: no member with *Export* or *Keying* in `System.Net.Security.dll`). The API passed review on 29 Sep 2026 ([dotnet/runtime#112529](https://github.com/dotnet/runtime/issues/112529), milestone *Future*) |
+| Channel binding — `tls-exporter` (RFC 9266) | ❌ Blocked on the platform: .NET exposes no `ExportKeyingMaterial` on `SslStream` — not in .NET 10 (reference assembly 10.0.11) and not in .NET 11 either (reference assembly 11.0.0, checked 11 Nov 2026: no member with *Export* or *Keying* in `System.Net.Security.dll`). Hermod has carried a second TLS stack that does export since 13 Nov 2026, chosen per connection and built on BouncyCastle; this client dials through `ClientWebSocket` and does not reach it. The API passed review on 29 Sep 2026 ([dotnet/runtime#112529](https://github.com/dotnet/runtime/issues/112529), milestone *Future*) |
 
 ### RFC 7622 — JID handling
 
@@ -703,8 +703,13 @@ know nothing about the transport — which makes them testable independently of
 dotnet test RatatoskrTests/RatatoskrTests.csproj
 ```
 
-NUnit 4.6.1, NUnit3TestAdapter 6.2.0, Test.Sdk 18.8.1 — the same versions as in
-`HermodTests`. The fixtures are grouped by topic; the namespace stays flat,
+The build looks for three repositories beside this one, and there are no
+submodules that would bring them: `../Hermod`, `../Styx` — which Hermod
+references — and `../MetrologicalCBOR.NET`, which Styx has referenced since
+20 Dec 2026.
+
+NUnit 5.0.0, NUnit3TestAdapter 6.3.1, Test.Sdk 18.12.0. The fixtures are
+grouped by topic; the namespace stays flat,
 `org.GraphDefined.Vanaheimr.Ratatoskr.Tests`, and the folders only group:
 
 ```
@@ -724,13 +729,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. A checkout of this repository alone therefore runs
-all of it — 1290 tests, of which the platform decides how many get an answer:
+far sides have always lived. No server has to be set up for any of it — 1451
+tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1287 | 3 |
-| Debian 13 | 1289 | 1 |
+| Windows | 1448 | 3 |
+| Debian 13 | 1450 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -754,7 +759,8 @@ this client could enter a room, at 1271 until it could throw somebody out of one
 at 1277 until it could ask what was said before it arrived, at 1307 until it
 could send something that is not text, at 1322 until it could send something the
 server cannot read and at 1333 until it had a face, and a figure nobody updates
-stops being a check and becomes decoration.
+stops being a check and becomes decoration. Which is what happened next: the
+table above said 1290 until 27 Dec 2026, by when there were 1451.
 
 The step from 1201 is the one to read carefully, because it is the one where
 that happened. The JID conversion is what the entry names, and it is not the
@@ -1358,9 +1364,16 @@ distribution, session store, and the wiring.
 - **The point arithmetic for XEdDSA is not hardened against timing.** For a
   client on its user's own device that is the right order of worries; for a
   server it would be the wrong one
-- **No MUC** (XEP-0045) and therefore no group encryption
-- The signed prekey is not rotated automatically — `RotateSignedPreKey` exists,
-  a schedule for it does not
+- **Encryption in a room needs a non-anonymous room.** OMEMO encrypts to the
+  devices of a *bare JID*, and a room hands out occupant addresses. So
+  `SendEncryptedRoomMessageAsync` works where everybody can see everybody's
+  real address (`muc#roomconfig_whois = anyone`), and a semi-anonymous room —
+  every service's default — is refused rather than improvised around (D125,
+  D127). One occupant whose real address is unknown stops the whole message
+- **The signed prekey is rotated when OMEMO is switched on, not on a clock.**
+  Once it is older than `SignedPreKeyMaxAge` (seven days by default) the next
+  start replaces it. A client that runs for a month without a restart rotates
+  once, at the end of that month
 
 ### Feature scope
 - ~~No Multi-User Chat (XEP-0045)~~ The visiting and moderating halves since
@@ -1368,9 +1381,9 @@ distribution, session store, and the wiring.
 - ~~No Message Archive Management (XEP-0313)~~ The asking half since D118
 - **OMEMO (XEP-0384) is finished** — seven stages, D62 to D68. See the section
   of its own above
-- ~~No HTTP File Upload (XEP-0363)~~ The asking half since D119. What is still
-  missing is the **sending half of XEP-0454**: a file can now be put somewhere,
-  and `AesGcmUrl` can still only decrypt one that somebody else encrypted
+- ~~No HTTP File Upload (XEP-0363)~~ The asking half since D119, and encrypted
+  (XEP-0454) since D121: `SendEncryptedFileAsync` puts a file somewhere the
+  server cannot read it
 - ~~No Client State Indication (XEP-0352)~~ Implemented in D61, on both sides —
   see the table above
 - No Flexible Offline Message Retrieval (XEP-0013) — the store comes out in

@@ -910,7 +910,7 @@ public static class MultiUserChat
         var destroy = new XElement(XName.Get("destroy", OwnerNamespace));
 
         if (alternate is not null)
-            destroy.Add(new XAttribute("jid", alternate.ToString()));
+            destroy.Add(new XAttribute("jid", alternate.Value.ToString()));
 
         if (reason is not null)
             destroy.Add(new XElement(XName.Get("reason", OwnerNamespace), reason));

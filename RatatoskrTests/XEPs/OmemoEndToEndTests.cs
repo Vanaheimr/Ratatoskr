@@ -235,13 +235,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             var original  = await alice.SendEncryptedMessageAsync(bobJid, "Untill eight");
             await WaitFor(() => { lock (atBob) return atBob.Count == 1; }, "the original");
 
-            await alice.SendEncryptedCorrectionAsync(bobJid, "Until eight", original.MessageId);
+            await alice.SendEncryptedCorrectionAsync(bobJid, "Until eight", original.MessageId!);
             await WaitFor(() => { lock (atBob) return atBob.Count == 2; }, "the correction");
 
-            await alice.SendEncryptedCorrectionAsync(bobJid, "Until nine", original.MessageId);
+            await alice.SendEncryptedCorrectionAsync(bobJid, "Until nine", original.MessageId!);
             await WaitFor(() => { lock (atBob) return atBob.Count == 3; }, "the correction of the correction");
 
-            await alice.SendEncryptedRetractionAsync(bobJid, original.MessageId);
+            await alice.SendEncryptedRetractionAsync(bobJid, original.MessageId!);
             await WaitFor(() => { lock (atBob) return atBob.Count == 4; }, "the retraction");
 
             var messages = Server.Sessions
@@ -1084,7 +1084,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                 // The half that is easy to leave out and expensive to leave
                 // out: an answer is only accepted for a message the tracker
                 // knows went to that address.
-                Assert.That(alice.Connection.Receipts.WasSentTo(sent.MessageId, JID.Parse($"bob@{Server.Domain}")),
+                Assert.That(alice.Connection.Receipts.WasSentTo(sent.MessageId!, JID.Parse($"bob@{Server.Domain}")),
                             Is.True,
                             "the encrypted message was not tracked, so its own acknowledgement will be refused");
 

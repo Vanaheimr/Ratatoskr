@@ -157,9 +157,14 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         public async Task TheAccountFile_IsReadableByItsOwnerOnly()
         {
 
+            // The return says to the compiler what Assert.Ignore, which throws,
+            // says to nobody but the reader: nothing below runs on Windows.
             if (OperatingSystem.IsWindows())
+            {
                 Assert.Ignore("Windows has no file mode; permissions there are ACLs " +
                               "and are inherited from the directory.");
+                return;
+            }
 
             var store = new FileAccountStore(Path);
 

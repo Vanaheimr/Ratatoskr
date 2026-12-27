@@ -85,7 +85,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             {
                 Assert.That(inner,                     Is.Not.Null);
                 Assert.That(inner!.Attr("from"),       Is.EqualTo("bob@example.com"));
-                Assert.That(inner.ChildValue("body"),  Is.EqualTo("inside"));
+                Assert.That(inner!.ChildValue("body"), Is.EqualTo("inside"));
             });
 
         }

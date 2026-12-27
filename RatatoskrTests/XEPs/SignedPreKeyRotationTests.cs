@@ -220,8 +220,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         public void TheOmemoStoreFile_IsReadableByItsOwnerOnly()
         {
 
+            // The return is for the compiler; Assert.Ignore has thrown by then.
             if (OperatingSystem.IsWindows())
+            {
                 Assert.Ignore("Windows has no file mode; permissions there are ACLs.");
+                return;
+            }
 
             var directory = Path.Combine(Path.GetTempPath(),
                                          "ratatoskr-omemo-" + Guid.NewGuid().ToString("N"));

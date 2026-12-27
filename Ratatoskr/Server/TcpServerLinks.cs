@@ -799,7 +799,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
                 if (!await stream.WaitUntilReadyAsync(HandshakeTimeout, cancellationToken))
                 {
-                    stream.AbortAsync("The setup was not completed");
+                    await stream.AbortAsync("The setup was not completed");
                     DropOutbound(remoteDomain, slot);
                     return null;
                 }
@@ -1179,7 +1179,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // Connection gone.
             }
 
-            s2s.AbortAsync("The TCP connection has ended");
+            await s2s.AbortAsync("The TCP connection has ended");
 
             onEnd?.Invoke();
 
@@ -1219,7 +1219,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
             foreach (var link in inbound)
             {
-                link.Stream.AbortAsync("The server is shutting down");
+                await link.Stream.AbortAsync("The server is shutting down");
                 try { link.Client.Dispose(); } catch { /* never mind */ }
             }
 
@@ -1236,7 +1236,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // With a time limit: a hanging connection setup must not block
                 // the shutdown. Without it a failed test turned into a test run
                 // that stood still.
-                try { (await task.WaitAsync(HandshakeTimeout))?.AbortAsync("The server is shutting down"); }
+                try
+                {
+                    if (await task.WaitAsync(HandshakeTimeout) is { } stream)
+                        await stream.AbortAsync("The server is shutting down");
+                }
                 catch { /* the setup failed or was too slow */ }
             }
 

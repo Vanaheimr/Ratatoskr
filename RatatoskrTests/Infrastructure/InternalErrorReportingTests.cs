@@ -229,6 +229,19 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             await WaitFor(() => !session.IsOpen, "the end of the stream");
 
+            // RFC 7395, section 3.6: over WebSocket <close/> stands for the
+            // </stream:stream>. Without it the client sees a socket falling
+            // shut without a farewell - a network failure and not an ended
+            // stream.
+            //
+            // Waited for rather than looked up: the line above is the server's
+            // end of it, and a <close/> the server has sent is not yet one the
+            // client has read. Under load the difference was a red test.
+            await WaitFor(() => rawFrames.Any(x => x.Contains("<close",       StringComparison.Ordinal) &&
+                                                   x.Contains("xmpp-framing", StringComparison.Ordinal)),
+                          "the <close/> - the stream has to be closed properly and not " +
+                          "merely the connection fall away");
+
             Assert.Multiple(() =>
             {
 
@@ -237,16 +250,6 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                 Assert.That(reported.IsRecoverable, Is.True,
                             "The client may try again - the server has " +
                             "stumbled, not been destroyed.");
-
-                // RFC 7395, section 3.6: over WebSocket <close/> stands for the
-                // </stream:stream>. Without it the client sees a socket falling
-                // shut without a farewell - a network failure and not an ended
-                // stream.
-                Assert.That(rawFrames.Any(x => x.Contains("<close",       StringComparison.Ordinal) &&
-                                          x.Contains("xmpp-framing", StringComparison.Ordinal)),
-                            Is.True,
-                            "The stream has to be closed properly and not " +
-                            "merely the connection fall away.");
 
             });
 
