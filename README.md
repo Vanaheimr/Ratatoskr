@@ -1374,6 +1374,11 @@ distribution, session store, and the wiring.
   real address (`muc#roomconfig_whois = anyone`), and a semi-anonymous room —
   every service's default — is refused rather than improvised around (D125,
   D127). One occupant whose real address is unknown stops the whole message
+- **Keys from an earlier run belong in hand before connecting.** What the
+  server put aside is delivered on the first presence, and once only;
+  `EnableOmemoAsync` needs a connection and comes too late for it. `UseOmemo`
+  before `ConnectAsync` reads it, `EnableOmemoAsync` afterwards announces the
+  device as ever
 - **The signed prekey is rotated when OMEMO is switched on, not on a clock.**
   Once it is older than `SignedPreKeyMaxAge` (seven days by default) the next
   start replaces it. A client that runs for a month without a restart rotates

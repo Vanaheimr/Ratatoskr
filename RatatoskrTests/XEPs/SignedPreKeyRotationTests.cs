@@ -17,6 +17,8 @@
 
 #region Usings
 
+using System.Xml.Linq;
+
 using NUnit.Framework;
 
 using org.GraphDefined.Vanaheimr.Ratatoskr;
@@ -198,6 +200,51 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             Assert.That(second.Identity.SignedPreKeyId, Is.EqualTo(rotated),
                         "The age has to be stored along with the key, or every start rotates.");
+
+        }
+
+        #endregion
+
+        #region AFirstMessageUnderWay_IsReadAfterTheRotation(Rotated)
+
+        /// <summary>
+        /// A first message made with the key from before the rotation is read
+        /// after it - which is the whole reason the superseded key is kept.
+        /// </summary>
+        /// <remarks>
+        /// The key being there is not enough. It goes into the key agreement
+        /// <b>and</b> it is the first ratchet key, and with the old one in the
+        /// one place and the new one in the other the two sides arrive at
+        /// different keys.
+        /// </remarks>
+        [Test]
+        public async Task AFirstMessageUnderWay_IsReadAfterTheRotation([Values] Boolean Rotated)
+        {
+
+            var aliceJid  = JID.Parse("alice@example.org");
+            var bobJid    = JID.Parse("bob@example.org");
+
+            var state     = Aged(Rotated ? TimeSpan.FromDays(30) : TimeSpan.Zero);
+            var before    = OmemoIdentity.Import(state);
+
+            var bob       = new OmemoManager(new OmemoMemoryStore(),
+                                             bobJid,
+                                             jid    => jid.Bare == aliceJid
+                                                           ? Task.FromResult<(OmemoDeviceList?, PepLookup)>((new OmemoDeviceList([ new OmemoDevice(before.DeviceId) ]), PepLookup.Published))
+                                                           : NoDeviceList(),
+                                             (_, _) => Task.FromResult<(OmemoBundle?, PepLookup)>((before.Bundle(), PepLookup.Published)));
+
+            var sent      = await bob.EncryptAsync([ aliceJid ],
+                                                   [ new XElement(XName.Get("body", "jabber:client"), "Are you there?") ]);
+
+            var alice     = ManagerOver(state);
+
+            Assert.That(alice.Identity.SignedPreKeyId != before.SignedPreKeyId, Is.EqualTo(Rotated),
+                        "this is the wrong state to measure");
+
+            var read      = await alice.DecryptAsync(sent.Element, bobJid);
+
+            Assert.That(read?.Content.FirstOrDefault()?.Value, Is.EqualTo("Are you there?"));
 
         }
 

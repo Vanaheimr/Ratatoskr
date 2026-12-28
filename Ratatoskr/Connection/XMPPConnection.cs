@@ -5187,13 +5187,41 @@ public sealed class XMPPConnection : IAsyncDisposable
     public async Task<bool> EnableOmemoAsync(IOmemoStore store, CancellationToken ct = default)
     {
 
-        if (Omemo is not null)
-            return await AnnounceOmemoDeviceAsync(ct);
+        UseOmemo(store);
 
+        return await AnnounceOmemoDeviceAsync(ct);
+
+    }
+
+    /// <summary>
+    /// XEP-0384: takes the key material in hand, without telling anybody -
+    /// from here on encrypted messages are read.
+    /// </summary>
+    /// <remarks>
+    /// <b>To be called before <see cref="ConnectAsync"/></b> by whoever has a
+    /// store from an earlier run. What the server put aside in the meantime is
+    /// delivered on the first presence, and that is before the connection
+    /// counts as connected. <see cref="EnableOmemoAsync"/> needs a connection
+    /// and therefore comes too late for exactly those messages: nobody can
+    /// read them when they arrive, and they arrive only once.
+    ///
+    /// It does not replace <see cref="EnableOmemoAsync"/>, which has to follow
+    /// once connected: a device nobody has heard of is written to by nobody.
+    ///
+    /// Called a second time it does nothing - the keys in hand are kept.
+    /// </remarks>
+    public void UseOmemo(IOmemoStore store)
+    {
+
+        if (Omemo is not null)
+            return;
+
+        // Not on anybody's token: what is asked for here is asked for later, on
+        // account of a message, and has nothing to do with the switching-on.
         Omemo = new OmemoManager(store,
                                  BareJid,
-                                 jid => KnownOmemoDeviceListAsync(jid, ct),
-                                 (jid, device) => FetchOmemoBundleAsync(jid, device, ct),
+                                 jid => KnownOmemoDeviceListAsync(jid, CancellationToken.None),
+                                 (jid, device) => FetchOmemoBundleAsync(jid, device, CancellationToken.None),
                                  _logger);
 
         // A prekey used up by an incoming key exchange has been replaced, and
@@ -5224,7 +5252,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                 try
                 {
 
-                    if (!await PublishOmemoBundleAsync(Omemo.Identity.DeviceId, Omemo.Identity.Bundle()))
+                    if (!await PublishOwnOmemoBundleAsync(CancellationToken.None))
                         _logger.LogWarning("OMEMO: the refilled bundle was not accepted by the server");
 
                 }
@@ -5249,7 +5277,32 @@ public sealed class XMPPConnection : IAsyncDisposable
 
         OmemoDeviceId = Omemo.Identity.DeviceId;
 
-        return await AnnounceOmemoDeviceAsync(ct);
+    }
+
+    private readonly SemaphoreSlim _publishingOmemoBundle = new(1, 1);
+
+    /// <summary>
+    /// XEP-0384: publishes this device's bundle as it is now.
+    /// </summary>
+    /// <remarks>
+    /// One at a time, and the bundle is taken only once it is one's turn. The
+    /// announcement and the refill after a spent prekey can meet - they do when
+    /// a first message was waiting on the server - and the older of the two
+    /// arriving last would leave the spent key on offer.
+    /// </remarks>
+    private async Task<Boolean> PublishOwnOmemoBundleAsync(CancellationToken ct)
+    {
+
+        await _publishingOmemoBundle.WaitAsync(ct);
+
+        try
+        {
+            return await PublishOmemoBundleAsync(Omemo!.Identity.DeviceId, Omemo.Identity.Bundle(), ct);
+        }
+        finally
+        {
+            _publishingOmemoBundle.Release();
+        }
 
     }
 
@@ -5301,7 +5354,7 @@ public sealed class XMPPConnection : IAsyncDisposable
         if (!await PublishOmemoDeviceListAsync(extended, ct))
             return false;
 
-        if (!await PublishOmemoBundleAsync(Omemo.Identity.DeviceId, Omemo.Identity.Bundle(), ct))
+        if (!await PublishOwnOmemoBundleAsync(ct))
             return false;
 
         OmemoAnnounced = true;

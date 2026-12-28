@@ -786,7 +786,10 @@ public sealed class OmemoManager
                                    exchange.SignedPreKeyId,
                                    exchange.PreKeyId == 0 ? null : exchange.PreKeyId);
 
-            var ratchet   = DoubleRatchet.InitiateAsReceiver(x3dh.SharedSecret, Identity.SignedPreKey);
+            // The one the message names, and not simply the current one: it is
+            // the sender's first ratchet key as well as a part of the key
+            // agreement. Accept has just found it, so it is there.
+            var ratchet   = DoubleRatchet.InitiateAsReceiver(x3dh.SharedSecret, Identity.SignedPreKeyFor(exchange.SignedPreKeyId)!);
             var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(exchange.Message), x3dh.AssociatedData);
 
             var spent = x3dh.UsedPreKeyId is not null;

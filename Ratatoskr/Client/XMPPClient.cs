@@ -2018,6 +2018,15 @@ public sealed class XMPPClient : IAsyncDisposable
     public Task<bool> EnableOmemoAsync(IOmemoStore? store = null, CancellationToken ct = default)
         => _connection.EnableOmemoAsync(store ?? new OmemoMemoryStore(), ct);
 
+    /// <summary>
+    /// XEP-0384: takes the keys of an earlier run in hand before connecting, so
+    /// that what was sent encrypted in the meantime can be read when the server
+    /// hands it over - see <see cref="XMPPConnection.UseOmemo"/>.
+    /// <see cref="EnableOmemoAsync"/> has to follow once connected.
+    /// </summary>
+    public void UseOmemo(IOmemoStore store)
+        => _connection.UseOmemo(store);
+
     #region IQs of one's own
 
     /// <summary>
