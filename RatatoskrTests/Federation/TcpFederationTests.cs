@@ -284,6 +284,40 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region ACharacterAcrossTwoReads_StaysOne()
+
+        /// <summary>
+        /// A read ends where the buffer is full, and that may be in the middle
+        /// of a character.
+        /// </summary>
+        /// <remarks>
+        /// The long message above is in ASCII, where every byte is a character
+        /// and this cannot happen. Three bytes to a character and a buffer of
+        /// 8192: at least two of any three buffer ends fall inside one.
+        /// </remarks>
+        [Test]
+        public async Task ACharacterAcrossTwoReads_StaysOne()
+        {
+
+            var alice    = await ConnectAsync(_left,  "alice");
+            var bob      = await ConnectAsync(_right, "bob");
+
+            var received = new List<XMPPMessage>();
+            bob.OnMessage += (timestamp, sender, m, ct) => { received.Add(m); return Task.CompletedTask; };
+
+            var text = new String('\u20AC', 20000);
+
+            await alice.SendMessageAsync(bob.BareJid, text);
+
+            await WaitFor(() => received.Count > 0, "the long message");
+
+            Assert.That(received[0].Body == text, Is.True,
+                        $"{received[0].Body.Count(c => c == '\uFFFD')} replacement characters in the text.");
+
+        }
+
+        #endregion
+
         #region ADomainWithoutAPeer_StillYieldsAnError()
 
         [Test]

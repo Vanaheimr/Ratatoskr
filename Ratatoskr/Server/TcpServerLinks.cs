@@ -845,6 +845,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             private readonly Stream             _stream;
             private readonly XmlStreamSplitter  _splitter  = new();
             private readonly Queue<String>      _pending   = new();
+            private readonly Decoder            _decoder   = Encoding.UTF8.GetDecoder();
             private readonly Byte[]             _buffer    = new Byte[8192];
 
             public FrameReader(Stream stream)
@@ -871,7 +872,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                     if (read <= 0)
                         return null;
 
-                    foreach (var frame in _splitter.Push(Encoding.UTF8.GetString(_buffer, 0, read)))
+                    foreach (var frame in _splitter.Push(_decoder.Decode(_buffer, read)))
                         _pending.Enqueue(frame);
 
                 }
@@ -1144,6 +1145,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             var buffer    = new Byte[8192];
             var splitter  = new XmlStreamSplitter();
 
+            // Of the whole connection: the bytes go on over a restart, only the
+            // document they form begins anew.
+            var decoder   = Encoding.UTF8.GetDecoder();
+
             // After a SASL restart the stream begins as a new document.
             s2s.OnRestart += (timestamp, sender, ct) => {
                 splitter.Reset();
@@ -1161,7 +1166,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                     if (read <= 0)
                         break;
 
-                    foreach (var frame in splitter.Push(Encoding.UTF8.GetString(buffer, 0, read)))
+                    foreach (var frame in splitter.Push(decoder.Decode(buffer, read)))
                     {
 
                         await s2s.ProcessFrameAsync(frame);

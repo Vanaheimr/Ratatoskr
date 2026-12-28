@@ -67,9 +67,22 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             for (var i = 0; i < 5 && !ended; i++)
             {
-                await client.SendRawAsync(
-                    $"<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>{wrong}</auth>");
+
+                // The stream is ended while this goes on, so one of these may
+                // well meet a socket that is just being closed. That is the
+                // very thing waited for below, and no reason to fail here.
+                try
+                {
+                    await client.SendRawAsync(
+                        $"<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>{wrong}</auth>");
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+
                 await Task.Delay(100);
+
             }
 
             await WaitFor(() => ended, "the stream to be ended after too many failures");

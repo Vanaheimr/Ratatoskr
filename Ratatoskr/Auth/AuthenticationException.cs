@@ -26,6 +26,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr;
 /// </remarks>
 public class AuthenticationException : Exception
 {
+
+    /// <summary>
+    /// Whether the server refused the login only for now: it said
+    /// <c>temporary-auth-failure</c>, which is no verdict on the password.
+    /// </summary>
+    /// <remarks>
+    /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity to
+    /// try again later". This is what a server says whose user database is not
+    /// back yet, and it is therefore tried again like a connection that failed.
+    /// </remarks>
+    public bool IsTemporary { get; init; }
+
     public AuthenticationException(string message) : base(message) { }
     public AuthenticationException(string message, Exception inner) : base(message, inner) { }
 }

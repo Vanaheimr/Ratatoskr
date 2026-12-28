@@ -345,6 +345,85 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region ALoginRefusedForNow_IsTriedAgain()
+
+        /// <summary>
+        /// A server that cannot check the password at the moment is asked
+        /// again; one that says no is not.
+        /// </summary>
+        /// <remarks>
+        /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity
+        /// to try again later". A server that restarts comes back before its
+        /// user database does, so this is what the first attempt after an outage
+        /// meets - and every refusal used to be the last word.
+        /// </remarks>
+        [TestCase("temporary-auth-failure", true)]
+        [TestCase("account-disabled",       false)]
+        public async Task ALoginRefusedForNow_IsTriedAgain(String condition, Boolean triedAgain)
+        {
+
+            var client  = await ClientWithDelays(TimeSpan.FromMilliseconds(50), 2, true);
+            var before  = Server.ConnectionCount;
+
+            Server.RefuseLoginsWith = condition;
+            Server.KillAllSessions();
+
+            if (triedAgain)
+                await WaitFor(() => Server.ConnectionCount >= before + 4,
+                              "another attempt after a refusal that is only for now");
+
+            else
+            {
+
+                await WaitFor(() => Server.ConnectionCount == before + 1 &&
+                                    client.State == ConnectionState.Disconnected,
+                              "the one attempt that is refused");
+
+                await WaitAgainst(() => Server.ConnectionCount > before + 1,
+                                  "an attempt after a refusal that stands",
+                                  TimeSpan.FromSeconds(1));
+
+            }
+
+            Server.RefuseLoginsWith = null;
+
+            if (triedAgain)
+                await WaitFor(() => client.IsConnected, "the login once the server can check it again");
+
+        }
+
+        #endregion
+
+        #region AFirstLoginRefusedForNow_SaysSoInTheEnd()
+
+        /// <summary>
+        /// The first connection tries it as often as any other, and then the
+        /// caller learns what the server said, and that it was only for now.
+        /// </summary>
+        [Test]
+        [CancelAfter(20000)]
+        public async Task AFirstLoginRefusedForNow_SaysSoInTheEnd()
+        {
+
+            Server.AddAccount("alice");
+            Server.RefuseLoginsWith = "temporary-auth-failure";
+
+            var client = CreateClient(reconnectDelay:       TimeSpan.FromMilliseconds(20),
+                                      maxReconnectAttempts: 2);
+
+            var error  = await Assert.ThrowsAsync<AuthenticationException>(() => client.ConnectAsync());
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(error!.Message,          Does.Contain("temporary-auth-failure"));
+                Assert.That(Server.ConnectionCount,  Is.EqualTo(3));
+                Assert.That(client.State,            Is.EqualTo(ConnectionState.Disconnected));
+            });
+
+        }
+
+        #endregion
+
         #region DisconnectingWhileItWaits_CallsTheAttemptOff()
 
         /// <summary>

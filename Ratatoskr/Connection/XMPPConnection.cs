@@ -721,7 +721,8 @@ public sealed class XMPPConnection : IAsyncDisposable
     ///
     /// <see cref="DisconnectAsync"/> ends it at any time, and so does a new
     /// <see cref="ConnectAsync"/>. A refused login and a stream error that is
-    /// not recoverable still end it as well.
+    /// not recoverable still end it as well - but not a login the server could
+    /// not check for the moment (<see cref="AuthenticationException.IsTemporary"/>).
     /// </remarks>
     public bool KeepReconnecting { get; set; }
 
@@ -1464,7 +1465,7 @@ public sealed class XMPPConnection : IAsyncDisposable
     /// </summary>
     /// <returns>
     /// Whether another attempt is worthwhile: false when the connection stands,
-    /// when the login was refused, and when nobody wants it any more.
+    /// when the login was refused for good, and when nobody wants it any more.
     /// </returns>
     private async Task<bool> ConnectOnceAsync(CancellationToken ct)
     {
@@ -1837,13 +1838,15 @@ public sealed class XMPPConnection : IAsyncDisposable
         }
         catch (AuthenticationException ex)
         {
-            // Auth errors are permanent - no reconnect makes sense
+            // Asked again, a server that said no says no again. The one
+            // exception is a server that could not check the login at all.
             _lastConnectError = ex;
             await SetStateAsync(ConnectionState.Disconnected);
             _logger.LogError(ex, "Authentication error");
             await OnError.InvokeAllAsync(handler => handler(Timestamp.Now, this, $"Authentication error: {ex.Message}", ct), _logger);
-            // NO reconnect on auth errors!
-            return false;
+
+            return ex.IsTemporary && !_intentionalDisconnect;
+
         }
         catch (Exception ex)
         {
@@ -2715,7 +2718,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                           $"The far side sends a frame beyond {MaxStanzaBytes} bytes " +
                           $"during {expected}.");
 
-            AppendDecoded(sb, decoder, buffer, result);
+            sb.Append(decoder.Decode(buffer, result.Count, result.EndOfMessage));
         }
         while (!result.EndOfMessage);
 
@@ -2739,28 +2742,6 @@ public sealed class XMPPConnection : IAsyncDisposable
     private void NoteInboundStanza(string xml)
     {
         StreamManagement?.TrackIncoming(xml);
-    }
-
-    /// <summary>
-    /// Appends one piece of a frame to the text of that frame.
-    /// </summary>
-    /// <remarks>
-    /// Through a decoder that lives as long as the frame, and not piece by
-    /// piece: a read ends wherever the buffer is full, and that may be in the
-    /// middle of a character. Decoded on their own, both halves of it are
-    /// invalid and become two replacement characters - in the text of a
-    /// message, silently, and only in frames longer than the buffer.
-    /// </remarks>
-    private static void AppendDecoded(StringBuilder           text,
-                                      Decoder                 decoder,
-                                      byte[]                  buffer,
-                                      WebSocketReceiveResult  piece)
-    {
-
-        var chars = new char[decoder.GetCharCount(buffer, 0, piece.Count, piece.EndOfMessage)];
-
-        text.Append(chars, 0, decoder.GetChars(buffer, 0, piece.Count, chars, 0, piece.EndOfMessage));
-
     }
 
     private async Task ReceiveLoopAsync(ClientWebSocket webSocket, CancellationToken ct)
@@ -2796,7 +2777,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                                   $"A stanza beyond {MaxStanzaBytes} bytes was announced; " +
                                   "the connection is given up rather than read to the end.");
 
-                    AppendDecoded(sb, decoder, buffer, result);
+                    sb.Append(decoder.Decode(buffer, result.Count, result.EndOfMessage));
                 }
                 while (!result.EndOfMessage);
 
@@ -4256,6 +4237,21 @@ public sealed class XMPPConnection : IAsyncDisposable
 
     #endregion
 
+    /// <summary>
+    /// The exception for a <c>&lt;failure/&gt;</c>, with what it says about
+    /// trying again.
+    /// </summary>
+    private static AuthenticationException LoginRefused(string what, XElement failure)
+    {
+
+        var condition = StreamNegotiation.SaslFailureCondition(failure);
+
+        return new AuthenticationException($"{what}: {condition ?? "without a reason given"}") {
+                   IsTemporary = condition == "temporary-auth-failure"
+               };
+
+    }
+
     private async Task PerformSaslPlainAsync(CancellationToken ct)
     {
         // RFC 4616, section 2: PLAIN, too, sends user name and password in the
@@ -4272,8 +4268,7 @@ public sealed class XMPPConnection : IAsyncDisposable
             _logger.LogInformation("Authentication successful (PLAIN)");
 
         else if (IsSaslElement(response, "failure"))
-            throw new AuthenticationException(
-                      $"SASL PLAIN refused: {StreamNegotiation.SaslFailureCondition(response) ?? "without a reason given"}");
+            throw LoginRefused("SASL PLAIN refused", response);
 
         else
             throw new AuthenticationException(
@@ -4375,8 +4370,7 @@ public sealed class XMPPConnection : IAsyncDisposable
         {
 
             if (IsSaslElement(challenge, "failure"))
-                throw new AuthenticationException(
-                          $"SCRAM refused: {StreamNegotiation.SaslFailureCondition(challenge) ?? "without a reason given"}");
+                throw LoginRefused("SCRAM refused", challenge);
 
             throw new AuthenticationException(
                       $"Unexpected answer to the client-first-message: <{challenge.Name.LocalName}/>");
@@ -4467,8 +4461,7 @@ public sealed class XMPPConnection : IAsyncDisposable
         }
 
         else if (IsSaslElement(final, "failure"))
-            throw new AuthenticationException(
-                      $"SCRAM failed: {StreamNegotiation.SaslFailureCondition(final) ?? "without a reason given"}");
+            throw LoginRefused("SCRAM failed", final);
 
         else
             throw new AuthenticationException(

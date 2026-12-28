@@ -83,10 +83,20 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             public required String?         ContentType   { get; init; }
             public required DateTimeOffset  ExpiresAt     { get; init; }
 
+            private Byte[]? content;
+
             /// <summary>
             /// What was put there - null while the slot is still empty.
             /// </summary>
-            public Byte[]? Content { get; set; }
+            public Byte[]? Content
+                => content;
+
+            /// <summary>
+            /// Puts the file there, unless one is there already: two of them
+            /// can be on their way at once.
+            /// </summary>
+            public Boolean TryFill(Byte[] File)
+                => Interlocked.CompareExchange(ref content, File, null) is null;
 
         }
 
@@ -320,8 +330,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// stream a few minutes ago, for a file of exactly this size, and has
         /// not been used. Every one of those four is checked here, and each of
         /// them is a way in if it is not.
+        ///
+        /// The file is read off the stream and not out of the request's buffer:
+        /// what that one holds ends at 8 MByte, whatever
+        /// <see cref="MaxFileSize"/> says. The size of the slot is the limit
+        /// here, and it was held against that one when the slot was issued.
         /// </remarks>
-        public HTTPResponse HandlePut(HTTPRequest Request)
+        public async Task<HTTPResponse> HandlePut(HTTPRequest Request)
         {
 
             if (!TryFindSlot(Request, out var slot))
@@ -342,21 +357,50 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 return Refuse(Request, HTTPStatusCode.Conflict,
                               "That upload slot has been used.");
 
-            var body = Request.HTTPBody ?? [];
-
             // The size in the slot request was a promise. Without this the
             // limit the service announces binds nobody: a slot for one byte
             // would take a gigabyte.
-            if (body.LongLength != slot.Size)
+            if (await ReadFile(Request, slot.Size) is not Byte[] body)
                 return Refuse(Request, HTTPStatusCode.BadRequest,
                               $"This slot was issued for {slot.Size} bytes.");
 
-            slot.Content = body;
+            if (!slot.TryFill(body))
+                return Refuse(Request, HTTPStatusCode.Conflict,
+                              "That upload slot has been used.");
 
             return new HTTPResponse.Builder(Request) {
                        HTTPStatusCode  = HTTPStatusCode.Created,
                        Connection      = ConnectionType.Close
                    }.AsImmutable;
+
+        }
+
+        #endregion
+
+        #region (private) ReadFile(Request, Size)
+
+        /// <summary>
+        /// A body of exactly this many bytes, or null when it is not.
+        /// </summary>
+        private static async Task<Byte[]?> ReadFile(HTTPRequest Request, Int64 Size)
+        {
+
+            if (Request.ContentLength is UInt64 announced && announced != (UInt64) Size)
+                return null;
+
+            if (Request.HTTPBodyStream is not Stream stream)
+                return Size == 0 ? [] : null;
+
+            var file = new Byte[Size];
+
+            if (await stream.ReadAtLeastAsync(file, file.Length, throwOnEndOfStream: false) < file.Length)
+                return null;
+
+            // A chunked body announces no size, so one that goes on is only
+            // found out by asking for more.
+            return await stream.ReadAsync(new Byte[1]) == 0
+                       ? file
+                       : null;
 
         }
 

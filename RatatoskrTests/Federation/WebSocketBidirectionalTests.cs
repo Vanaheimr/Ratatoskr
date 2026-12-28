@@ -148,7 +148,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         /// <summary>
         /// Sends there and back and delivers what arrived at Alice's.
         /// </summary>
-        private async Task<List<String>> ThereAndBackAsync()
+        private async Task<List<String>> ThereAndBackAsync(String back = "Back")
         {
 
             var alice  = await ConnectAsync(_left,  "alice");
@@ -166,8 +166,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             await alice.SendMessageAsync(juliet.BareJid, "There");
             await WaitFor(() => atJuliet.Count > 0, "the message at Juliet's");
 
-            await juliet.SendMessageAsync(alice.BareJid, "Back");
-            await WaitFor(() => atAlice.Any(b => b == "Back"), "the answer at Alice's");
+            await juliet.SendMessageAsync(alice.BareJid, back);
+            await WaitFor(() => atAlice.Count > 0, "the answer at Alice's");
 
             return atAlice;
 
@@ -202,6 +202,34 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             Assert.That(_rightS.BidirectionalDeliveryCount, Is.GreaterThan(0),
                         "The answer arrived, but over a connection of its own.");
+
+        }
+
+        #endregion
+
+        #region ACharacterAcrossTwoReads_StaysOne()
+
+        /// <summary>
+        /// What comes back over the dialled connection is read by this
+        /// transport itself, and a read ends where the buffer is full - in the
+        /// middle of a character, if that is where it falls.
+        /// </summary>
+        [Test]
+        public async Task ACharacterAcrossTwoReads_StaysOne()
+        {
+
+            Wire(bidi: true);
+
+            var text     = new String('\u20AC', 20000);
+            var atAlice  = await ThereAndBackAsync(text);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(_rightS.BidirectionalDeliveryCount, Is.GreaterThan(0),
+                            "The answer arrived, but over a connection of its own.");
+                Assert.That(atAlice[0] == text, Is.True,
+                            $"{atAlice[0].Count(c => c == '\uFFFD')} replacement characters in the text.");
+            });
 
         }
 

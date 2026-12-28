@@ -205,6 +205,34 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         #region 2. What goes up comes down
 
         /// <summary>
+        /// The limit is the one the service announces, and not what an HTTP
+        /// server holds in memory without being asked.
+        /// </summary>
+        /// <remarks>
+        /// 9 MByte, because Hermod's buffer ends at 8: a service announcing
+        /// more than that issued the slot and then refused the file.
+        /// </remarks>
+        [Test]
+        public async Task AFileLargerThanTheServersBufferGoesUp()
+        {
+
+            server.Upload!.MaxFileSize = 16 * 1024 * 1024;
+
+            var alice   = await ConnectAsync();
+            var file    = SomeBytes(9 * 1024 * 1024);
+
+            using var content = new MemoryStream(file);
+
+            var outcome = await alice.Connection.Upload!.UploadAsync(content, file.LongLength, "film.mp4", "video/mp4");
+
+            Assert.That(outcome.Url, Is.Not.Null, $"Refused with {outcome.HttpStatus}.");
+
+            Assert.That((await http.GetByteArrayAsync(outcome.Url)).AsSpan().SequenceEqual(file), Is.True,
+                        "What came down is not what went up.");
+
+        }
+
+        /// <summary>
         /// Both protocols, one port, one process.
         /// </summary>
         [Test]

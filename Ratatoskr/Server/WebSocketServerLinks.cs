@@ -405,7 +405,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 while (socket.State == WebSocketState.Open && !stream.IsClosed)
                 {
 
-                    var sb = new StringBuilder();
+                    var sb       = new StringBuilder();
+                    var decoder  = Encoding.UTF8.GetDecoder();
                     WebSocketReceiveResult result;
 
                     do
@@ -416,7 +417,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                         if (result.MessageType == WebSocketMessageType.Close)
                             break;
 
-                        sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                        sb.Append(decoder.Decode(buffer, result.Count, result.EndOfMessage));
 
                     }
                     while (!result.EndOfMessage);
@@ -576,7 +577,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 while (socket.State == WebSocketState.Open)
                 {
 
-                    var sb = new StringBuilder();
+                    var sb       = new StringBuilder();
+                    var decoder  = Encoding.UTF8.GetDecoder();
                     WebSocketReceiveResult result;
 
                     do
@@ -587,7 +589,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                         if (result.MessageType == WebSocketMessageType.Close)
                             break;
 
-                        sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                        sb.Append(decoder.Decode(buffer, result.Count, result.EndOfMessage));
 
                     }
                     while (!result.EndOfMessage);

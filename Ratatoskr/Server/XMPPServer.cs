@@ -741,6 +741,15 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         public Boolean FailBind { get; set; } = false;
 
         /// <summary>
+        /// The condition every login is refused with, before anything about it
+        /// is looked at; <c>null</c> refuses none. A real server says
+        /// <c>temporary-auth-failure</c> while its user database is away, and
+        /// <c>account-disabled</c> about an account that is shut
+        /// (RFC 6120, section 6.5).
+        /// </summary>
+        public String? RefuseLoginsWith { get; set; }
+
+        /// <summary>
         /// Does the server announce the legacy session (RFC 3921) as mandatory,
         /// that is, without <c>&lt;optional/&gt;</c>?
         /// </summary>
@@ -1355,7 +1364,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 _httpApi.AddHandler(
                     HTTPMethod.PUT,
                     HTTPPath.Parse(ServerUploadService.Path + "/{slot}/{filename}"),
-                    HTTPDelegate: request => Task.FromResult(Upload.HandlePut(request))
+                    HTTPDelegate: request => Upload.HandlePut(request)
                 );
 
                 _httpApi.AddHandler(
@@ -2666,6 +2675,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 return;
             }
 
+            if (RefuseLoginsWith is String refusal)
+            {
+                session.UsesSasl2 = true;
+                await RefuseAuthenticationAsync(session, refusal);
+                return;
+            }
+
             XElement authenticate;
 
             try
@@ -2727,6 +2743,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         private async Task HandleAuthAsync(XMPPSession session, String frame)
         {
+
+            if (RefuseLoginsWith is String refusal)
+            {
+                await RefuseAuthenticationAsync(session, refusal);
+                return;
+            }
 
             // Read with the XML parser and no longer with a pattern. The
             // pattern was <auth[^>]*>([^<]*)</auth>, and the [^>]* is where it
