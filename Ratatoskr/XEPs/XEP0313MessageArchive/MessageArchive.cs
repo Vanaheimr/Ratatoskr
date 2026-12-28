@@ -40,6 +40,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr;
 /// <param name="Message">
 /// The message itself, as it was when it was archived.
 /// </param>
+/// <param name="Encrypted">
+/// Whether it was sent encrypted (XEP-0384). <b>Its text is then not what was
+/// said</b> but at most a sentence for clients that cannot read it: nothing
+/// that comes out of an archive is decrypted here. A message that only carries
+/// keys says nothing and does not count.
+/// </param>
 /// <remarks>
 /// <b>Deliberately not an <see cref="XMPPMessage"/> handed to
 /// <c>OnMessage</c>.</b> What comes out of an archive is not news: it arrived
@@ -49,7 +55,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr;
 /// </remarks>
 public sealed record ArchivedMessage(string          ArchiveId,
                                      DateTimeOffset  Timestamp,
-                                     XMPPMessage     Message);
+                                     XMPPMessage     Message,
+                                     bool            Encrypted  = false);
 
 
 /// <summary>
@@ -336,7 +343,9 @@ public static class MessageArchive
                        // did not until D136.
                        isRoom?.Invoke(from.Bare) == true,
                        MessageRetraction.RetractedId(inner)
-                   )
+                   ),
+
+                   OmemoEncryptedElement.TryRead(inner, out var encrypted) && encrypted!.Payload is not null
 
                );
 

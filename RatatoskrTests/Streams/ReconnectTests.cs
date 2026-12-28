@@ -240,6 +240,184 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region (helper) ClientWithDelays(...)
+
+        /// <summary>
+        /// Connected without stream management: what is asked below is what
+        /// becomes of the attempts, and a resumption would answer something
+        /// else.
+        /// </summary>
+        private async Task<XMPPClient> ClientWithDelays(TimeSpan  delay,
+                                                        Int32     maxReconnectAttempts,
+                                                        Boolean   keepReconnecting)
+        {
+
+            var client = await ConnectClientAsync(reconnectDelay:       delay,
+                                                  streamManagement:     false,
+                                                  maxReconnectAttempts: maxReconnectAttempts);
+
+            client.Connection.MaxReconnectDelay  = delay;
+            client.Connection.KeepReconnecting   = keepReconnecting;
+
+            return client;
+
+        }
+
+        #endregion
+
+        #region AnOutageLongerThanTheAttempts_IsSurvivedWhenAskedFor()
+
+        /// <summary>
+        /// A server that is away for longer than the attempts last is found
+        /// again - when that was asked for, and only then.
+        /// </summary>
+        [Test]
+        public async Task AnOutageLongerThanTheAttempts_IsSurvivedWhenAskedFor([Values] Boolean keepReconnecting)
+        {
+
+            const Int32 limit = 2;
+
+            var client  = await ClientWithDelays(TimeSpan.FromMilliseconds(50), limit, keepReconnecting);
+            var before  = Server.ConnectionCount;
+
+            // A server that is there and lets nobody in is an outage as well,
+            // and one whose attempts can be counted.
+            Server.FailBind   = true;
+            Server.OfferBind2 = false;
+            Server.KillAllSessions();
+
+            if (keepReconnecting)
+                await WaitFor(() => Server.ConnectionCount >= before + 3 * limit,
+                              "more attempts than the limit allows");
+
+            else
+            {
+
+                await WaitFor(() => Server.ConnectionCount == before + limit &&
+                                    client.State == ConnectionState.Disconnected,
+                              "the attempts to be used up");
+
+                await WaitAgainst(() => Server.ConnectionCount > before + limit,
+                                  "an attempt beyond the limit",
+                                  TimeSpan.FromSeconds(1));
+
+            }
+
+            Server.FailBind = false;
+
+            if (keepReconnecting)
+                await WaitFor(() => client.IsConnected, "the connection after the outage");
+
+            else
+                await WaitAgainst(() => client.IsConnected,
+                                  "a connection nobody tries for any more",
+                                  TimeSpan.FromSeconds(1));
+
+        }
+
+        #endregion
+
+        #region TheFirstConnection_KeepsItsLimit()
+
+        /// <summary>
+        /// Trying for ever is for a connection that stood. The first one has a
+        /// caller, and the caller gets an answer.
+        /// </summary>
+        [Test]
+        [CancelAfter(20000)]
+        public async Task TheFirstConnection_KeepsItsLimit()
+        {
+
+            Server.AddAccount("alice");
+            Server.FailBind   = true;
+            Server.OfferBind2 = false;
+
+            var client = CreateClient(reconnectDelay:       TimeSpan.FromMilliseconds(20),
+                                      maxReconnectAttempts: 2);
+
+            client.Connection.KeepReconnecting = true;
+
+            await FailingConnectAsync(client);
+
+            Assert.That(client.State, Is.EqualTo(ConnectionState.Disconnected));
+
+        }
+
+        #endregion
+
+        #region DisconnectingWhileItWaits_CallsTheAttemptOff()
+
+        /// <summary>
+        /// Whoever signs out while the next attempt is waiting for its turn is
+        /// signed out.
+        /// </summary>
+        /// <remarks>
+        /// The wish was only asked about before the wait. So the attempt took
+        /// its turn afterwards, and the account was online again behind the
+        /// back of whoever had just taken it off.
+        /// </remarks>
+        [Test]
+        public async Task DisconnectingWhileItWaits_CallsTheAttemptOff()
+        {
+
+            var delay   = TimeSpan.FromMilliseconds(700);
+            var client  = await ClientWithDelays(delay, 20, true);
+            var before  = Server.ConnectionCount;
+
+            Server.KillAllSessions();
+
+            await WaitFor(() => client.State == ConnectionState.Reconnecting,
+                          "the client to wait for its next attempt");
+
+            await client.DisconnectAsync();
+
+            Assert.That(client.State, Is.EqualTo(ConnectionState.Disconnected));
+
+            await WaitAgainst(() => Server.ConnectionCount > before || client.State != ConnectionState.Disconnected,
+                              "an attempt after signing out",
+                              delay * 3);
+
+        }
+
+        #endregion
+
+        #region ConnectingWhileItWaits_DoesNotWait()
+
+        /// <summary>
+        /// Connecting by hand while the next attempt is waiting takes its place
+        /// rather than running beside it.
+        /// </summary>
+        [Test]
+        public async Task ConnectingWhileItWaits_DoesNotWait()
+        {
+
+            var delay   = TimeSpan.FromSeconds(3);
+            var client  = await ClientWithDelays(delay, 20, true);
+            var before  = Server.ConnectionCount;
+
+            Server.KillAllSessions();
+
+            await WaitFor(() => client.State == ConnectionState.Reconnecting,
+                          "the client to wait for its next attempt");
+
+            var sw = Stopwatch.StartNew();
+            await client.ConnectAsync();
+            sw.Stop();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(client.IsConnected, Is.True);
+                Assert.That(sw.Elapsed,         Is.LessThan(delay), "It waited for the attempt it was meant to replace.");
+            });
+
+            await WaitAgainst(() => Server.ConnectionCount > before + 1 || !client.IsConnected,
+                              "the replaced attempt taking its turn after all",
+                              delay + TimeSpan.FromSeconds(1));
+
+        }
+
+        #endregion
+
     }
 
 }

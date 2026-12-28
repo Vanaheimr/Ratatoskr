@@ -402,6 +402,78 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region ARoomOutlivesAResumption_AndNotANewSession()
+
+        /// <summary>
+        /// XEP-0198: a resumed stream is the same session, and the rooms it
+        /// stood in are the ones it stands in.
+        /// </summary>
+        /// <remarks>
+        /// The room table used to be made afresh at every setup. After a
+        /// resumption nobody tells a client who is in a room - for the room
+        /// nothing happened - so it stood in rooms it knew nothing of, and what
+        /// their occupants did was filed as news about contacts.
+        ///
+        /// A new session is the opposite case and has to stay it: there the
+        /// room really has been left, and claiming otherwise would let somebody
+        /// type into it.
+        /// </remarks>
+        [Test]
+        public async Task ARoomOutlivesAResumption_AndNotANewSession([Values] Boolean resumes)
+        {
+
+            var client   = await ConnectClientAsync(reconnectDelay:   TimeSpan.FromMilliseconds(200),
+                                                    streamManagement: resumes);
+            var session  = await SessionOfAsync(client);
+            var room     = JID.Parse($"chat@conference.{Server.Domain}");
+            var joining  = client.JoinRoomAsync(room, "me");
+
+            await session.SendAsync(OccupantPresence(room, "alice", client.FullJid));
+            await session.SendAsync(OccupantPresence(room, "me",    client.FullJid, status: MucStatus.Self));
+
+            Assert.That((await joining).Joined, Is.True);
+
+            if (resumes)
+                await WaitFor(() => client.StreamManagement?.CanResume == true, "a promised resumption");
+
+            var again = 0;
+
+            client.OnStateChanged += (timestamp, sender, _, state, ct) =>
+            {
+                if (state == ConnectionState.Connected)
+                    Interlocked.Increment(ref again);
+
+                return Task.CompletedTask;
+            };
+
+            session.Kill();
+
+            await WaitFor(() => again > 0, "the connection to come back", TimeSpan.FromSeconds(20));
+
+            if (!resumes)
+            {
+                Assert.That(client.Rooms, Is.Empty,
+                            "A new session claims to be in a room it never entered.");
+                return;
+            }
+
+            Assert.That(client.Room(room)?.State, Is.EqualTo(MucRoomState.Joined),
+                        "The room did not outlive the resumption.");
+
+            var contacts = client.GetContacts().Count;
+
+            await (await SessionOfAsync(client)).SendAsync(OccupantPresence(room, "bob", client.FullJid));
+
+            await WaitFor(() => client.Room(room)!.Occupants.ContainsKey("bob"),
+                          "somebody entering after the resumption");
+
+            Assert.That(client.GetContacts().Count, Is.EqualTo(contacts),
+                        "An occupant was filed as a contact.");
+
+        }
+
+        #endregion
+
     }
 
 }

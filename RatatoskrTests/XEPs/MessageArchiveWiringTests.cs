@@ -115,23 +115,83 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
-        #region What is not asked here
+        #region AResultWithoutASender_ReachesItsQuery()
 
-        // The other half - that a result over the wire reaches the query that
-        // asked for it - was written here and taken out again, because this
-        // fixture cannot ask it without a race.
-        //
-        // A query needs an answer, and this project's test server keeps no
-        // archive: it refuses the query with an error, correctly. That refusal
-        // and the result put in by hand are then two stanzas travelling to the
-        // same client, and whichever arrives first decides. The test passed in
-        // isolation and failed in a full run, which is the worst of both.
-        //
-        // It is not needed here either. Take the archive branch out of the
-        // connection and the room-archive rounds against Prosody and ejabberd
-        // go red - measured, not assumed - because those ask a service that
-        // really answers. A positive test belongs where the far side can play
-        // its part.
+        /// <summary>
+        /// A result out of one's own archive carries no <c>from</c> on some
+        /// servers, and is a result all the same.
+        /// </summary>
+        /// <remarks>
+        /// RFC 6120, section 8.1.2.1: a stanza the server sends on behalf of
+        /// the account may leave it out, and counts as coming from the
+        /// account's bare JID. Prosody's mod_mam builds its results that way.
+        /// Discarded for want of a sender they left an empty page behind, which
+        /// is what an archive that kept nothing looks like - so nobody noticed.
+        ///
+        /// The results go out while the server is still being told about the
+        /// query, and therefore before its answer. That order is the protocol,
+        /// and it is also what makes this free of a race: this server keeps no
+        /// archive and would refuse the query, but its refusal comes after the
+        /// answer given here and finds nobody waiting.
+        /// </remarks>
+        [Test]
+        public async Task AResultWithoutASender_ReachesItsQuery([Values] Boolean withSender)
+        {
+
+            var client = await ConnectClientAsync();
+            var alice  = $"alice@{Server.Domain}";
+
+            Server.OnStanzaReceived += async (timestamp, server, session, frame, ct) => {
+
+                if (!frame.Contains("queryid"))
+                    return;
+
+                var iq       = XElement.Parse(frame);
+                var queryId  = iq.Elements().First().Attribute("queryid")!.Value;
+
+                String Result(String Id, String Inner)
+
+                    => "<message " + (withSender ? $"from='{client.BareJid}' " : "") + $"to='{client.FullJid}'>" +
+                           $"<result xmlns='urn:xmpp:mam:2' queryid='{queryId}' id='{Id}'>" +
+                               "<forwarded xmlns='urn:xmpp:forward:0'>" +
+                                   "<delay xmlns='urn:xmpp:delay' stamp='2026-12-27T10:00:00Z'/>" +
+                                   $"<message xmlns='jabber:client' type='chat' from='{alice}/home' to='{client.BareJid}' id='m{Id}'>" +
+                                       Inner +
+                                   "</message>" +
+                               "</forwarded>" +
+                           "</result>" +
+                       "</message>";
+
+                await session.SendAsync(Result("1", "<body>kept</body>"));
+
+                await session.SendAsync(Result("2", "<encrypted xmlns='urn:xmpp:omemo:2'>" +
+                                                        "<header sid='7'/><payload>AAAA</payload>" +
+                                                    "</encrypted><body>This one is encrypted</body>"));
+
+                await session.SendAsync($"<iq type='result' id='{iq.Attribute("id")!.Value}'>" +
+                                            "<fin xmlns='urn:xmpp:mam:2' complete='true'/>" +
+                                        "</iq>");
+
+            };
+
+            var page = await client.QueryArchiveAsync(max: 10, before: "");
+
+            Assert.That(page?.Messages.Select(entry => entry.Message.MessageId),
+                        Is.EqualTo(new[] { "m1", "m2" }),
+                        "The results did not reach the query they belong to.");
+
+            Assert.Multiple(() =>
+            {
+
+                Assert.That(page!.Messages[0].Message.Text,  Is.EqualTo("kept"));
+                Assert.That(page.Messages[0].Encrypted,      Is.False);
+
+                Assert.That(page.Messages[1].Encrypted,      Is.True,
+                            "The sentence for clients that cannot read it would pass for what was said.");
+
+            });
+
+        }
 
         #endregion
 

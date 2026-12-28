@@ -678,6 +678,14 @@ public sealed class XMPPConnection : IAsyncDisposable
     private int _messageIdCounter;
     private int _pepCounter;
     private int _reconnectAttempts;
+
+    /// <summary>
+    /// The attempt to connect that is running or ran last - by a caller or in
+    /// the background - and what ends it early.
+    /// </summary>
+    private Task? _connecting;
+    private CancellationTokenSource? _connectingCts;
+    private readonly Lock _connectingLock = new();
     private bool _intentionalDisconnect;
 
     /// <summary>
@@ -696,6 +704,26 @@ public sealed class XMPPConnection : IAsyncDisposable
     public int MaxReconnectAttempts { get; set; } = 5;
     public TimeSpan InitialReconnectDelay { get; set; } = TimeSpan.FromSeconds(1);
     public TimeSpan MaxReconnectDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether a connection that <b>stood</b> and was lost is tried for until
+    /// it is back, rather than <see cref="MaxReconnectAttempts"/> times.
+    /// </summary>
+    /// <remarks>
+    /// Off by default, and for a program somebody sits in front of that is
+    /// right: five attempts, then say so. A program that runs unattended has
+    /// nobody to say it to - with the delays above, a server that is away for
+    /// more than half a minute would leave it signed out for good.
+    ///
+    /// Only for a connection that stood. The very first one keeps its limit:
+    /// <see cref="ConnectAsync"/> has a caller who is waiting for an answer,
+    /// and a wrong host name does not get right by being asked again.
+    ///
+    /// <see cref="DisconnectAsync"/> ends it at any time, and so does a new
+    /// <see cref="ConnectAsync"/>. A refused login and a stream error that is
+    /// not recoverable still end it as well.
+    /// </remarks>
+    public bool KeepReconnecting { get; set; }
 
     // Keepalive - prevents the inactivity timeout from the server
     public TimeSpan KeepaliveInterval { get; set; } = TimeSpan.FromSeconds(25);
@@ -1160,6 +1188,11 @@ public sealed class XMPPConnection : IAsyncDisposable
     /// </remarks>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
+
+        // An attempt still running in the background ends first. Two of them
+        // at once would each clear away the socket of the other.
+        await StopConnectingAsync();
+
         _intentionalDisconnect = false;
         _reconnectAttempts = 0;
 
@@ -1169,7 +1202,7 @@ public sealed class XMPPConnection : IAsyncDisposable
 
         _lastConnectError = null;
 
-        await ConnectInternalAsync(ct);
+        await StartConnecting(ConnectInternalAsync, ct);
 
         if (State == ConnectionState.Connected)
             return;
@@ -1362,6 +1395,78 @@ public sealed class XMPPConnection : IAsyncDisposable
     }
 
     private async Task ConnectInternalAsync(CancellationToken ct)
+    {
+        if (await ConnectOnceAsync(ct))
+            await TryReconnectAsync(true, ct);
+    }
+
+    /// <summary>
+    /// Registers an attempt to connect as the running one, so that
+    /// <see cref="StopConnectingAsync"/> can end it.
+    /// </summary>
+    private Task StartConnecting(Func<CancellationToken, Task>  attempt,
+                                 CancellationToken              ct = default)
+    {
+
+        // Not disposed: the connection that comes out of this is linked to it
+        // and outlives the attempt.
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        lock (_connectingLock)
+        {
+            _connectingCts  = cts;
+            return _connecting = Task.Run(() => attempt(cts.Token), CancellationToken.None);
+        }
+
+    }
+
+    /// <summary>
+    /// Ends an attempt to connect that is still running, and waits until it has
+    /// ended.
+    /// </summary>
+    /// <remarks>
+    /// Not when the connection stands. The attempt has then done its work, and
+    /// cancelling its token would tear the connection down in front of the
+    /// caller who is about to close it properly.
+    ///
+    /// The wait is bounded, because the caller may be a handler this very
+    /// attempt is waiting for.
+    /// </remarks>
+    private async Task StopConnectingAsync()
+    {
+
+        Task?                     attempt;
+        CancellationTokenSource?  cts;
+
+        lock (_connectingLock)
+        {
+            attempt  = _connecting;
+            cts      = _connectingCts;
+        }
+
+        if (attempt is null || cts is null || attempt.IsCompleted || State == ConnectionState.Connected)
+            return;
+
+        try
+        {
+            await cts.CancelAsync();
+            await attempt.WaitAsync(ShutdownTimeout);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "The running attempt to connect ended (ignored)");
+        }
+
+    }
+
+    /// <summary>
+    /// One attempt to connect.
+    /// </summary>
+    /// <returns>
+    /// Whether another attempt is worthwhile: false when the connection stands,
+    /// when the login was refused, and when nobody wants it any more.
+    /// </returns>
+    private async Task<bool> ConnectOnceAsync(CancellationToken ct)
     {
 
         // Clear away the remains of a previous connection before a new one comes into being.
@@ -1647,7 +1752,7 @@ public sealed class XMPPConnection : IAsyncDisposable
             // the resource is bound, the server may deliver, and the first
             // stanza can arrive before the next line runs.
 
-            InitialiseManagers();
+            InitialiseManagers(resumed);
 
             // The receive loop gets its socket handed to it explicitly, so that
             // after a reconnect it does not hang on the new socket.
@@ -1717,6 +1822,18 @@ public sealed class XMPPConnection : IAsyncDisposable
                 _logger.LogDebug("Starting keepalive (interval: {Seconds}s) ...", KeepaliveInterval.TotalSeconds);
                 _keepaliveTask = KeepaliveLoopAsync(_cts.Token);
             }
+
+            return false;
+
+        }
+        catch (Exception ex) when (ct.IsCancellationRequested)
+        {
+            // Called off, and not failed: whoever did it knows, and an error
+            // about it would only be noise.
+            _lastConnectError = ex;
+            _logger.LogDebug(ex, "The attempt to connect was called off");
+            await SetStateAsync(ConnectionState.Disconnected);
+            return false;
         }
         catch (AuthenticationException ex)
         {
@@ -1726,6 +1843,7 @@ public sealed class XMPPConnection : IAsyncDisposable
             _logger.LogError(ex, "Authentication error");
             await OnError.InvokeAllAsync(handler => handler(Timestamp.Now, this, $"Authentication error: {ex.Message}", ct), _logger);
             // NO reconnect on auth errors!
+            return false;
         }
         catch (Exception ex)
         {
@@ -1734,10 +1852,8 @@ public sealed class XMPPConnection : IAsyncDisposable
             _logger.LogError(ex, "Connection error");
             await OnError.InvokeAllAsync(handler => handler(Timestamp.Now, this, $"Connection error: {ex.Message}", ct), _logger);
 
-            if (!_intentionalDisconnect)
-            {
-                await TryReconnectAsync(ct);
-            }
+            return !_intentionalDisconnect;
+
         }
     }
 
@@ -1854,7 +1970,10 @@ public sealed class XMPPConnection : IAsyncDisposable
     /// all of them, and after the resource binding the server may deliver at
     /// any time.
     /// </remarks>
-    private void InitialiseManagers()
+    /// <param name="resumed">
+    /// Whether the stream before is going on (XEP-0198).
+    /// </param>
+    private void InitialiseManagers(Boolean resumed)
     {
 
         // XEP-0198, section 5: this one manager survives the reconnect. On it
@@ -1904,6 +2023,59 @@ public sealed class XMPPConnection : IAsyncDisposable
         // this the rule above reads them as forgeries.
         PubSub.OwnAccount = BareJid;
 
+        // Kept over a resumption, and that is what a resumption is for: as far
+        // as the room is concerned nothing happened. The full JID that stands in
+        // it is still ours, and no presence goes out that would make it list
+        // its occupants again - so a new manager would know of no room, and
+        // file what arrives from one as chats and contacts.
+        if (!resumed || Muc is null)
+            InitialiseRooms();
+
+        // XEP-0313: the archive. Its results arrive as messages before the
+        // answer to the query does, so it has to exist before anything is asked.
+        Mam = new MamManager(BareJid,
+                             (to, type, payload, ct) => SendIqAsync(to, type, payload, ct),
+                             CreateLogger<MamManager>(),
+
+                             // So that what comes out of an archive is read the
+                             // way the live branch reads it. Only the room table
+                             // can say whether an address is a room, and without
+                             // it a private word out of a personal archive looks
+                             // like an ordinary chat - which is the one thing
+                             // D134 was written to prevent.
+                             jid => Muc?.IsRoom(jid) == true);
+
+        Mam.OnArchivedMessage     += async (timestamp, sender, queryId, archived, ct)
+            => await OnArchivedMessage.   InvokeAllAsync(handler => handler(timestamp, sender, queryId, archived, ct), _logger);
+
+        // XEP-0363: the file uploads. Given the same certificate judgement as
+        // the stream, because they go to the same server over the same kind of
+        // connection and nobody would expect two answers to one question about
+        // whom to trust.
+        //
+        // The old one is let go of first: it holds an HttpClient, and one of
+        // those left behind on every reconnect is a socket pool that never
+        // empties.
+        Upload?.Dispose();
+        Upload = new UploadManager(BareJid.Domain,
+                                   Disco,
+                                   (to, type, payload, ct) => SendIqAsync(to, type, payload, ct),
+                                   ServerCertificateValidator,
+                                   CreateLogger<UploadManager>());
+
+        // XEP-0115: Entity Capabilities
+        EntityCaps = new EntityCapsManager(Disco, CreateLogger<EntityCapsManager>());
+        EntityCaps.OnCapsDiscovered += async (timestamp, sender, from, info, ct) =>
+            await OnCapsDiscovered.InvokeAllAsync(handler => handler(timestamp, this, from, info, ct), _logger);
+
+    }
+
+    /// <summary>
+    /// XEP-0045: the rooms of a new session, which begins outside all of them.
+    /// </summary>
+    private void InitialiseRooms()
+    {
+
         // XEP-0045: the rooms. Built here with the others, and asked before the
         // roster ever sees a presence.
         // The second delegate is the one moderating needs: a kick either happened
@@ -1935,20 +2107,6 @@ public sealed class XMPPConnection : IAsyncDisposable
         Muc.OnRoomSubject      += async (timestamp, sender, room, subject, by, ct)
             => await OnRoomSubject.    InvokeAllAsync(handler => handler(timestamp, sender, room, subject, by, ct), _logger);
 
-        // XEP-0313: the archive. Its results arrive as messages before the
-        // answer to the query does, so it has to exist before anything is asked.
-        Mam = new MamManager(BareJid,
-                             (to, type, payload, ct) => SendIqAsync(to, type, payload, ct),
-                             CreateLogger<MamManager>(),
-
-                             // So that what comes out of an archive is read the
-                             // way the live branch reads it. Only the room table
-                             // can say whether an address is a room, and without
-                             // it a private word out of a personal archive looks
-                             // like an ordinary chat - which is the one thing
-                             // D134 was written to prevent.
-                             jid => Muc?.IsRoom(jid) == true);
-
         Muc.OnRoomInvitation      += async (timestamp, sender, invitation, ct)
             => await OnRoomInvitation.    InvokeAllAsync(handler => handler(timestamp, sender, invitation, ct), _logger);
 
@@ -1964,70 +2122,80 @@ public sealed class XMPPConnection : IAsyncDisposable
         Muc.OnVoiceRequested      += async (timestamp, sender, request, ct)
             => await OnVoiceRequested.    InvokeAllAsync(handler => handler(timestamp, sender, request, ct), _logger);
 
-        Mam.OnArchivedMessage     += async (timestamp, sender, queryId, archived, ct)
-            => await OnArchivedMessage.   InvokeAllAsync(handler => handler(timestamp, sender, queryId, archived, ct), _logger);
-
-        // XEP-0363: the file uploads. Given the same certificate judgement as
-        // the stream, because they go to the same server over the same kind of
-        // connection and nobody would expect two answers to one question about
-        // whom to trust.
-        //
-        // The old one is let go of first: it holds an HttpClient, and one of
-        // those left behind on every reconnect is a socket pool that never
-        // empties.
-        Upload?.Dispose();
-        Upload = new UploadManager(BareJid.Domain,
-                                   Disco,
-                                   (to, type, payload, ct) => SendIqAsync(to, type, payload, ct),
-                                   ServerCertificateValidator,
-                                   CreateLogger<UploadManager>());
-
-        // XEP-0115: Entity Capabilities
-        EntityCaps = new EntityCapsManager(Disco, CreateLogger<EntityCapsManager>());
-        EntityCaps.OnCapsDiscovered += async (timestamp, sender, from, info, ct) =>
-            await OnCapsDiscovered.InvokeAllAsync(handler => handler(timestamp, this, from, info, ct), _logger);
-
     }
 
     private static string Shorten(string text, int max)
         => text.Length <= max ? text : text[..max];
 
-    private async Task TryReconnectAsync(CancellationToken ct)
+    /// <summary>
+    /// Tries again until the connection stands, nobody wants it any more, or
+    /// the attempts are used up.
+    /// </summary>
+    /// <param name="limited">
+    /// Whether <see cref="MaxReconnectAttempts"/> applies - see
+    /// <see cref="KeepReconnecting"/>.
+    /// </param>
+    /// <remarks>
+    /// A loop, and not an attempt that calls the next one: without a limit that
+    /// chain would grow for as long as the server is away.
+    /// </remarks>
+    private async Task TryReconnectAsync(Boolean limited, CancellationToken ct)
     {
-        if (_intentionalDisconnect || _reconnectAttempts >= MaxReconnectAttempts)
+
+        while (!_intentionalDisconnect && !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Reconnect given up after {Attempts} attempts", _reconnectAttempts);
-            return;
+
+            if (limited && _reconnectAttempts >= MaxReconnectAttempts)
+            {
+                _logger.LogWarning("Reconnect given up after {Attempts} attempts", _reconnectAttempts);
+                return;
+            }
+
+            _reconnectAttempts++;
+
+            // Exponential backoff
+            var delay = TimeSpan.FromMilliseconds(
+                Math.Min(
+                    InitialReconnectDelay.TotalMilliseconds * Math.Pow(2, _reconnectAttempts - 1),
+                    MaxReconnectDelay.TotalMilliseconds
+                )
+            );
+
+            await SetStateAsync(ConnectionState.Reconnecting);
+
+            _logger.LogInformation("Reconnect attempt {Attempt}{Limit} in {Seconds:F1}s ...",
+                                   _reconnectAttempts,
+                                   limited ? $"/{MaxReconnectAttempts}" : "",
+                                   delay.TotalSeconds);
+
+            try
+            {
+
+                await Task.Delay(delay, ct);
+
+                // Asked again: the wait is where most of the time goes, so it
+                // is where most changes of mind fall.
+                if (_intentionalDisconnect || !await ConnectOnceAsync(ct))
+                    break;
+
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Reconnect failed");
+                await OnError.InvokeAllAsync(handler => handler(Timestamp.Now, this, $"Reconnect failed: {ex.Message}", ct), _logger);
+            }
+
         }
 
-        _reconnectAttempts++;
+        // Called off while waiting: nothing is going to happen any more, and
+        // "reconnecting" would go on saying that something will.
+        if (State == ConnectionState.Reconnecting)
+            await SetStateAsync(ConnectionState.Disconnected);
 
-        // Exponential backoff
-        var delay = TimeSpan.FromMilliseconds(
-            Math.Min(
-                InitialReconnectDelay.TotalMilliseconds * Math.Pow(2, _reconnectAttempts - 1),
-                MaxReconnectDelay.TotalMilliseconds
-            )
-        );
-
-        await SetStateAsync(ConnectionState.Reconnecting);
-        _logger.LogInformation("Reconnect attempt {Attempt}/{Max} in {Seconds:F1}s ...",
-                               _reconnectAttempts, MaxReconnectAttempts, delay.TotalSeconds);
-
-        try
-        {
-            await Task.Delay(delay, ct);
-            await ConnectInternalAsync(ct);
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancelled
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Reconnect failed");
-            await OnError.InvokeAllAsync(handler => handler(Timestamp.Now, this, $"Reconnect failed: {ex.Message}", ct), _logger);
-        }
     }
 
     private async Task SetStateAsync(ConnectionState newState)
@@ -2502,6 +2670,7 @@ public sealed class XMPPConnection : IAsyncDisposable
     {
         var buffer    = new byte[8192];
         var sb        = new StringBuilder();
+        var decoder = Encoding.UTF8.GetDecoder();
         var received  = 0L;
 
         // One deadline for the step, not for the individual read: a frame that
@@ -2546,7 +2715,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                           $"The far side sends a frame beyond {MaxStanzaBytes} bytes " +
                           $"during {expected}.");
 
-            sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            AppendDecoded(sb, decoder, buffer, result);
         }
         while (!result.EndOfMessage);
 
@@ -2572,6 +2741,28 @@ public sealed class XMPPConnection : IAsyncDisposable
         StreamManagement?.TrackIncoming(xml);
     }
 
+    /// <summary>
+    /// Appends one piece of a frame to the text of that frame.
+    /// </summary>
+    /// <remarks>
+    /// Through a decoder that lives as long as the frame, and not piece by
+    /// piece: a read ends wherever the buffer is full, and that may be in the
+    /// middle of a character. Decoded on their own, both halves of it are
+    /// invalid and become two replacement characters - in the text of a
+    /// message, silently, and only in frames longer than the buffer.
+    /// </remarks>
+    private static void AppendDecoded(StringBuilder           text,
+                                      Decoder                 decoder,
+                                      byte[]                  buffer,
+                                      WebSocketReceiveResult  piece)
+    {
+
+        var chars = new char[decoder.GetCharCount(buffer, 0, piece.Count, piece.EndOfMessage)];
+
+        text.Append(chars, 0, decoder.GetChars(buffer, 0, piece.Count, chars, 0, piece.EndOfMessage));
+
+    }
+
     private async Task ReceiveLoopAsync(ClientWebSocket webSocket, CancellationToken ct)
     {
         var buffer = new byte[8192];
@@ -2581,6 +2772,7 @@ public sealed class XMPPConnection : IAsyncDisposable
             while (!ct.IsCancellationRequested && webSocket.State == WebSocketState.Open)
             {
                 var sb        = new StringBuilder();
+                var decoder   = Encoding.UTF8.GetDecoder();
                 var received  = 0L;
                 WebSocketReceiveResult result;
 
@@ -2604,7 +2796,7 @@ public sealed class XMPPConnection : IAsyncDisposable
                                   $"A stanza beyond {MaxStanzaBytes} bytes was announced; " +
                                   "the connection is given up rather than read to the end.");
 
-                    sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                    AppendDecoded(sb, decoder, buffer, result);
                 }
                 while (!result.EndOfMessage);
 
@@ -2645,7 +2837,7 @@ public sealed class XMPPConnection : IAsyncDisposable
         }
 
         // Connection lost - try a reconnect.
-        // Deliberately decoupled through Task.Run: the reconnect clears away,
+        // Deliberately decoupled through a task of its own: the reconnect clears away,
         // among other things, this very loop via ShutdownConnectionAsync and
         // would otherwise wait on itself.
         if (_fatalStreamError)
@@ -2658,7 +2850,7 @@ public sealed class XMPPConnection : IAsyncDisposable
         if (!_intentionalDisconnect && State == ConnectionState.Connected)
         {
             await SetStateAsync(ConnectionState.Disconnected);
-            _ = Task.Run(() => TryReconnectAsync(CancellationToken.None));
+            _ = StartConnecting(token => TryReconnectAsync(!KeepReconnecting, token));
         }
     }
 
@@ -2869,10 +3061,20 @@ public sealed class XMPPConnection : IAsyncDisposable
         // compare against the roster or file under a conversation, so carrying
         // it further only postpones the same question to whoever displays it -
         // and answers it worse.
-        if (!JID.TryParse(element.Attr("from"), out var from))
+        //
+        // None at all is something else than one that will not read: RFC 6120,
+        // section 8.1.2.1 has the server leave it out on a stanza it sends on
+        // behalf of the account itself, and has the client take it as coming
+        // from the account's bare JID. Prosody's archive answers like that
+        // (mod_mam), so discarding it here meant that every result of one's
+        // own archive was thrown away before the archive branch below saw it -
+        // and the query came back as an empty page rather than as an error.
+        var sender  = element.Attr("from");
+        var from    = BareJid;
+
+        if (sender is not null && !JID.TryParse(sender, out from))
         {
-            _logger.LogDebug("Message from '{From}' discarded - that is not an address",
-                             element.Attr("from") ?? "(none)");
+            _logger.LogDebug("Message from '{From}' discarded - that is not an address", sender);
             return;
         }
 
@@ -7240,6 +7442,11 @@ public sealed class XMPPConnection : IAsyncDisposable
     {
 
         _intentionalDisconnect = true;
+
+        // Before anything else: an attempt waiting for its turn would otherwise
+        // take it after this method has returned, and sign the account in again
+        // behind the back of whoever just signed it out.
+        await StopConnectingAsync();
 
         // Close the stream cleanly first, then cancel: SendAsync uses the token
         // of the connection, an earlier cancel would prevent the <close/>.
