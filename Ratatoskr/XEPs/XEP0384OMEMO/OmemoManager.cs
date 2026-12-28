@@ -17,6 +17,7 @@
 
 #region Usings
 
+using System.Security.Cryptography;
 using System.Xml.Linq;
 
 using Microsoft.Extensions.Logging;
@@ -547,12 +548,18 @@ public sealed class OmemoManager
             {
 
                 var ratchet   = DoubleRatchet.Import(stored.Ratchet);
-                var message = ratchet.Encrypt(keyAndHmac, stored.AssociatedData);
+                var message = OmemoWireFormat.Encode(ratchet.Encrypt(keyAndHmac, stored.AssociatedData));
 
                 _store.SaveSession(jid.ToString(), deviceId,
-                                   new OmemoSessionState(ratchet.Export(), stored.AssociatedData));
+                                   stored with { Ratchet = ratchet.Export() });
 
-                return (new OmemoKey(deviceId, OmemoWireFormat.Encode(message), false), null);
+                // Begun here and nothing has come back yet: the key exchange
+                // goes along again (section 4.3). Whether the first message
+                // arrived is not known from here, and without the exchange
+                // this one is unreadable where it did not.
+                return stored.Origin is { BegunHere: true, Answered: false } origin
+                           ? (new OmemoKey(deviceId, ExchangeAround(origin, message).Encode(), true), null)
+                           : (new OmemoKey(deviceId, message, false), null);
 
             }
 
@@ -582,15 +589,14 @@ public sealed class OmemoManager
             var fresh     = DoubleRatchet.InitiateAsSender(x3dh.SharedSecret, bundle.SignedPreKey);
             var content  = fresh.Encrypt(keyAndHmac, x3dh.AssociatedData);
 
-            _store.SaveSession(jid.ToString(), deviceId, new OmemoSessionState(fresh.Export(), x3dh.AssociatedData));
+            var begun    = new OmemoSessionOrigin(BegunHere:       true,
+                                                  PreKeyId:        x3dh.UsedPreKeyId ?? 0,
+                                                  SignedPreKeyId:  bundle.SignedPreKeyId,
+                                                  EphemeralKey:    x3dh.EphemeralKey!);
 
-            var exchange = new OmemoKeyExchange(x3dh.UsedPreKeyId ?? 0,
-                                                 bundle.SignedPreKeyId,
-                                                 Identity.PublicIdentityKey,
-                                                 x3dh.EphemeralKey!,
-                                                 OmemoWireFormat.Encode(content));
+            _store.SaveSession(jid.ToString(), deviceId, new OmemoSessionState(fresh.Export(), x3dh.AssociatedData, begun));
 
-            return (new OmemoKey(deviceId, exchange.Encode(), true), null);
+            return (new OmemoKey(deviceId, ExchangeAround(begun, OmemoWireFormat.Encode(content)).Encode(), true), null);
 
         }
         finally
@@ -599,6 +605,19 @@ public sealed class OmemoManager
         }
 
     }
+
+    /// <summary>
+    /// The key exchange of a session begun here, around one of its messages -
+    /// the first one as well as every later one until an answer comes.
+    /// </summary>
+    private OmemoKeyExchange ExchangeAround(OmemoSessionOrigin  origin,
+                                            Byte[]              message)
+
+        => new (origin.PreKeyId,
+                origin.SignedPreKeyId,
+                Identity.PublicIdentityKey,
+                origin.EphemeralKey,
+                message);
 
     #endregion
 
@@ -629,20 +648,17 @@ public sealed class OmemoManager
             return null;
         }
 
-        if (element.Payload is null)
-        {
-            // A message without a payload only builds the session. It is
-            // processed all the same - that is exactly what it exists for.
-            _ = await BuildSessionAsync(jid, element.SenderDeviceId, entry);
-            return null;
-        }
-
         try
         {
 
             var (plaintext, check) = await DecryptEntryAsync(jid, element.SenderDeviceId, entry);
 
-            if (plaintext is null)
+            // A message without a payload has nothing to show and is processed
+            // all the same - that is exactly what it exists for. It opens a
+            // session, or it is the answer to a key exchange: section 6 has the
+            // side called send an empty one so that the side calling can stop
+            // repeating itself. That second kind carries no key exchange.
+            if (plaintext is null || element.Payload is null)
                 return null;
 
             var raw = OmemoPayloadCipher.Decrypt(element.Payload, plaintext);
@@ -683,7 +699,7 @@ public sealed class OmemoManager
         // reentrant: taking it here as well would be this method waiting for
         // itself.
         if (entry.IsKeyExchange)
-            return await BuildSessionAsync(jid, deviceId, entry);
+            return await AcceptExchangeAsync(jid, deviceId, entry);
 
         var gate = SessionGate(jid, deviceId);
         await gate.WaitAsync();
@@ -700,12 +716,7 @@ public sealed class OmemoManager
                 return (null, OmemoIdentityCheck.New);
             }
 
-            var ratchet   = DoubleRatchet.Import(stored.Ratchet);
-            var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(entry.Data), stored.AssociatedData);
-
-            _store.SaveSession(jid.ToString(), deviceId, new OmemoSessionState(ratchet.Export(), stored.AssociatedData));
-
-            return (plaintext, OmemoIdentityCheck.Known);
+            return (DecryptIn(stored, jid, deviceId, entry.Data), OmemoIdentityCheck.Known);
 
         }
         finally
@@ -716,11 +727,94 @@ public sealed class OmemoManager
     }
 
     /// <summary>
-    /// Accepts a key exchange and creates the session.
+    /// Decrypts a message in an existing session and stores how far it got.
+    /// Only under the gate of that session.
     /// </summary>
     /// <remarks>
-    /// This is where a prekey is used up, and where the stock is filled back
-    /// up. Both belong together, and until now only the first half happened.
+    /// Whatever can be read here is an answer, and with it the key exchange of
+    /// a session begun here has done its work: only somebody who received it
+    /// can write in this session. What cannot be read throws, and then nothing
+    /// is stored - neither the step of the ratchet nor the answer.
+    /// </remarks>
+    private Byte[] DecryptIn(OmemoSessionState  session,
+                             JID                jid,
+                             UInt32             deviceId,
+                             Byte[]             message)
+    {
+
+        var ratchet    = DoubleRatchet.Import(session.Ratchet);
+        var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(message), session.AssociatedData);
+
+        _store.SaveSession(jid.ToString(), deviceId,
+                           session with {
+                               Ratchet  = ratchet.Export(),
+                               Origin   = session.Origin is null
+                                              ? null
+                                              : session.Origin with { Answered = true }
+                           });
+
+        return plaintext;
+
+    }
+
+    /// <summary>
+    /// Reads the message of a key exchange in the session that already came out
+    /// of it - or yields null when there is none, and one has to be built.
+    /// </summary>
+    /// <remarks>
+    /// A key exchange arrives with every message until its sender has had an
+    /// answer (section 4.3), so the second one is the ordinary case and not a
+    /// replay. It belongs to the session that is there; a second one cannot be
+    /// built from it, because the prekey it names was spent by the first.
+    ///
+    /// <b>A session stored before its origin was written down cannot be asked
+    /// whether it is the one.</b> There the message itself is: if it can be read
+    /// in that session it belongs to it, and the origin is known from then on.
+    /// Only a session begun over there is asked - its associated data names the
+    /// other side first.
+    /// </remarks>
+    private Byte[]? DecryptRepeated(OmemoKeyExchange  exchange,
+                                    JID               jid,
+                                    UInt32            deviceId)
+    {
+
+        var stored = _store.LoadSession(jid.ToString(), deviceId);
+
+        if (stored is null)
+            return null;
+
+        if (stored.Origin is not null)
+            return stored.Origin.IsRepeatedBy(exchange)
+                       ? DecryptIn(stored, jid, deviceId, exchange.Message)
+                       : null;
+
+        if (!stored.AssociatedData.AsSpan().StartsWith(exchange.IdentityKey))
+            return null;
+
+        try
+        {
+            return DecryptIn(stored with {
+                                 Origin = new OmemoSessionOrigin(BegunHere:       false,
+                                                                 PreKeyId:        exchange.PreKeyId,
+                                                                 SignedPreKeyId:  exchange.SignedPreKeyId,
+                                                                 EphemeralKey:    exchange.EphemeralKey)
+                             },
+                             jid, deviceId, exchange.Message);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+
+    }
+
+    /// <summary>
+    /// Accepts a key exchange: reads its message in the session it has already
+    /// led to, and otherwise creates that session.
+    /// </summary>
+    /// <remarks>
+    /// Creating it is where a prekey is used up, and where the stock is filled
+    /// back up. Both belong together, and until now only the first half happened.
     ///
     /// <b>What was published stayed as it was.</b> The bundle in the PEP node
     /// went on advertising the prekey that had just been spent, and nothing new
@@ -732,7 +826,7 @@ public sealed class OmemoManager
     /// keys, and every further one runs into it - until somebody switches OMEMO
     /// off and on again, which was the only thing that published a bundle.
     /// </remarks>
-    private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check)> BuildSessionAsync(
+    private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check)> AcceptExchangeAsync(
         JID jid, UInt32 deviceId, OmemoKey entry)
     {
 
@@ -780,6 +874,9 @@ public sealed class OmemoManager
 
             }
 
+            if (DecryptRepeated(exchange, jid, deviceId) is Byte[] repeated)
+                return (repeated, check);
+
             var x3dh = X3DH.Accept(Identity,
                                    exchange.IdentityKey,
                                    exchange.EphemeralKey,
@@ -800,7 +897,13 @@ public sealed class OmemoManager
             lock (_lock)
             {
 
-                _store.SaveSession(jid.ToString(), deviceId, new OmemoSessionState(ratchet.Export(), x3dh.AssociatedData));
+                _store.SaveSession(jid.ToString(), deviceId,
+                                   new OmemoSessionState(ratchet.Export(),
+                                                         x3dh.AssociatedData,
+                                                         new OmemoSessionOrigin(BegunHere:       false,
+                                                                                PreKeyId:        exchange.PreKeyId,
+                                                                                SignedPreKeyId:  exchange.SignedPreKeyId,
+                                                                                EphemeralKey:    exchange.EphemeralKey)));
 
                 // The prekey used up is gone - that belongs stored at once,
                 // otherwise it would be back after a restart and the message

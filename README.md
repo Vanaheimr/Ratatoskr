@@ -733,13 +733,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1463
+far sides have always lived. No server has to be set up for any of it — 1470
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1460 | 3 |
-| Debian 13 | 1462 | 1 |
+| Windows | 1467 | 3 |
+| Debian 13 | 1469 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -1333,6 +1333,11 @@ distribution, session store, and the wiring.
   too, which it did not — that branch returns before the place that used to do
   it — so an encrypted message got its tick from nobody
 - **Without OMEMO switched on it throws**, rather than sending unencrypted
+- **The key exchange goes along until somebody answers** (XEP-0384 §4.3, D152).
+  The first message can be lost, and without the exchange every later one would
+  be unreadable with it. An answer is whatever can be read in that session, an
+  empty message included. The other way round, a repeated exchange is recognised
+  by its one-time key and read in the session that is already there
 - **Blind Trust Before Verification** as the default (`TrustNewDevicesBlindly`).
   A scheme that demands a fingerprint comparison before the first message does
   not get used — and unused encryption protects nobody. Whoever has compared
@@ -1356,9 +1361,10 @@ distribution, session store, and the wiring.
   `urn:xmpp:omemo:2` — and in both directions: it accepts our bundle (checking
   our signature in the process), we read its messages, it reads ours. That puts
   bundle format, X3DH, ratchet start and wire format **on the record against
-  foreign code**. What remains unproven is the SCE envelope, the `<encrypted/>`
-  element, the PEP nodes and the course of a conversation over several
-  messages — and a real client over a real connection is out of reach anyway:
+  foreign code**, and since D112 and D152 the course of a session past its first
+  message as well. What remains unproven is the SCE envelope, the
+  `<encrypted/>` element and the PEP nodes — and a real client over a real
+  connection is out of reach anyway:
   Conversations, Dino and Gajim still largely speak OMEMO 0.3.0. The oracle and
   the tests that drive it live in the XMPPConformanceTests project since E19,
   with the other checks against foreign implementations
@@ -1379,6 +1385,16 @@ distribution, session store, and the wiring.
   `EnableOmemoAsync` needs a connection and comes too late for it. `UseOmemo`
   before `ConnectAsync` reads it, `EnableOmemoAsync` afterwards announces the
   device as ever
+- **Two people writing to each other for the first time at the same moment lose
+  the conversation.** Each side takes over the session the other one began, so
+  both write in one the other has just given up. Both first messages arrive and
+  nothing after them does (D152)
+- **Two senders beginning with the same absent device collide.** `X3DH.Initiate`
+  takes the first prekey of the bundle rather than any of them, so both take the
+  same one; whoever is read second cannot be read at all (D152)
+- **A key exchange is not answered on its own.** Section 6 recommends an empty
+  message, so that the other side can stop repeating it. Here the first reply
+  somebody writes does that
 - **The signed prekey is rotated when OMEMO is switched on, not on a clock.**
   Once it is older than `SignedPreKeyMaxAge` (seven days by default) the next
   start replaces it. A client that runs for a month without a restart rotates

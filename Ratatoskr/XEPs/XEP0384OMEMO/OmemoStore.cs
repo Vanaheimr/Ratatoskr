@@ -125,6 +125,11 @@ public sealed record OmemoStoredPreKey(UInt32 Id, Byte[] PrivateKey);
 /// <c>Encode(IK_A) ‖ Encode(IK_B)</c> - both identity keys, the initiator
 /// first.
 /// </param>
+/// <param name="Origin">
+/// The key exchange this session came out of. Missing in files written before
+/// it was kept, and then null: such a session is not announced again by
+/// whoever began it, and whoever was called recognises it by its messages.
+/// </param>
 /// <remarks>
 /// <b>The associated data belongs to the session and not to the ratchet</b>,
 /// which is why it stands here beside it and not in the
@@ -136,7 +141,63 @@ public sealed record OmemoStoredPreKey(UInt32 Id, Byte[] PrivateKey);
 /// session could indeed be continued, but not a single message in it could be
 /// read - and the reason would stand nowhere.
 /// </remarks>
-public sealed record OmemoSessionState(RatchetState Ratchet, Byte[] AssociatedData);
+public sealed record OmemoSessionState(RatchetState         Ratchet,
+                                       Byte[]               AssociatedData,
+                                       OmemoSessionOrigin?  Origin = null);
+
+/// <summary>
+/// The key exchange a session came out of.
+/// </summary>
+/// <param name="BegunHere">
+/// Whether this side began the session - and with that, which of the two uses
+/// below applies.
+/// </param>
+/// <param name="PreKeyId">Which prekey of the side called was used, or 0 for none.</param>
+/// <param name="SignedPreKeyId">Which signed prekey.</param>
+/// <param name="EphemeralKey">The public one-time key of the side calling.</param>
+/// <param name="Answered">
+/// Whether anything has come back in this session. Only of interest to the side
+/// that began it.
+/// </param>
+/// <remarks>
+/// <b>Kept because a key exchange is sent more than once</b> (XEP-0384, section
+/// 4.3): it goes along with every message until the other side has answered, so
+/// that a lost first message does not take all the later ones with it. Both
+/// sides need a memory for that, and it is the same one:
+///
+/// <list type="bullet">
+/// <item><b>Whoever began</b> has to be able to send the exchange again - these
+///       values, around a new message.</item>
+/// <item><b>Whoever was called</b> has to recognise it when it comes again. The
+///       one-time key tells them: the same one means the same session, and only
+///       the message inside is to be read. Taking it for a new session would
+///       ask for a prekey that was spent the first time.</item>
+/// </list>
+///
+/// Nothing in here is secret. All of it has been on the wire.
+/// </remarks>
+public sealed record OmemoSessionOrigin(Boolean  BegunHere,
+                                        UInt32   PreKeyId,
+                                        UInt32   SignedPreKeyId,
+                                        Byte[]   EphemeralKey,
+                                        Boolean  Answered = false)
+{
+
+    /// <summary>
+    /// Does this key exchange, coming from outside, belong to this session?
+    /// </summary>
+    /// <remarks>
+    /// Never for a session begun here: what comes in then was begun over there,
+    /// and is another one whatever it carries.
+    /// </remarks>
+    public Boolean IsRepeatedBy(OmemoKeyExchange Exchange)
+
+        => !BegunHere                                &&
+           PreKeyId       == Exchange.PreKeyId       &&
+           SignedPreKeyId == Exchange.SignedPreKeyId &&
+           EphemeralKey.SequenceEqual(Exchange.EphemeralKey);
+
+}
 
 /// <summary>
 /// The storage that outlasts a restart.
