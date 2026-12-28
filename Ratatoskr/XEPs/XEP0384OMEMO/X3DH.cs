@@ -101,9 +101,18 @@ public static class X3DH
     /// <param name="own">One's own key material.</param>
     /// <param name="theirBundle">The bundle of the counterpart.</param>
     /// <param name="preKeyId">
-    /// Which prekey is used; without a value the first of the bundle. It stays
-    /// null only when the bundle brings none at all.
+    /// Which prekey is used; without a value any one of the bundle, drawn at
+    /// random. None is used only when the bundle brings none at all.
     /// </param>
+    /// <remarks>
+    /// <b>At random, because everybody else reads the same bundle.</b> A prekey
+    /// disappears from it only once its owner has seen it used, and an absent
+    /// owner sees nothing. While this took the first one, everybody who began
+    /// with the same absent device took the same one - and whoever was read
+    /// second could not be read at all, because the prekey was spent (section
+    /// 5.4 asks for a random one). With a hundred to draw from two still meet
+    /// now and then; it has become the exception.
+    /// </remarks>
     /// <exception cref="CryptographicException">
     /// When the signature over the signed prekey is not right. <b>Here it
     /// aborts and does not warn:</b> a bundle with a wrong signature is either
@@ -127,7 +136,9 @@ public static class X3DH
 
         var preKey     = preKeyId.HasValue
                              ? theirBundle.PreKeys.FirstOrDefault(p => p.Id == preKeyId.Value)
-                             : theirBundle.PreKeys.FirstOrDefault();
+                             : theirBundle.PreKeys.Count > 0
+                                   ? theirBundle.PreKeys[RandomNumberGenerator.GetInt32(theirBundle.PreKeys.Count)]
+                                   : null;
 
         if (preKeyId.HasValue && preKey is null)
             throw new CryptographicException($"The bundle knows no prekey with the identifier {preKeyId}.");

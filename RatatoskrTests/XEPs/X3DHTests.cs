@@ -132,6 +132,37 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region WhichPreKeyIsTaken_IsLeftToChance()
+
+        /// <summary>
+        /// Without being told which, any prekey of the bundle may be the one.
+        /// </summary>
+        /// <remarks>
+        /// Two people beginning with the same absent device read the same
+        /// bundle. While the first prekey was always the one taken, they took
+        /// the same, and the one read second could not be read (D153).
+        ///
+        /// Three prekeys and eighty draws, so that each of them turns up: one
+        /// missing by bad luck happens once in 4 * 10^13 runs.
+        /// </remarks>
+        [Test]
+        public void WhichPreKeyIsTaken_IsLeftToChance()
+        {
+
+            var alice   = OmemoIdentity.Create();
+            var whole   = OmemoIdentity.Create().Bundle();
+            var bundle  = whole with { PreKeys = [.. whole.PreKeys.Take(3)] };
+
+            var taken   = Enumerable.Range(0, 80).
+                                     Select  (_ => X3DH.Initiate(alice, bundle).UsedPreKeyId!.Value).
+                                     ToHashSet();
+
+            Assert.That(taken, Is.EquivalentTo(bundle.PreKeys.Select(preKey => preKey.Id)));
+
+        }
+
+        #endregion
+
         #region AUsedPreKey_IsGone()
 
         /// <summary>

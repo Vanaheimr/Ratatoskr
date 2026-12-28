@@ -77,6 +77,35 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         private static OmemoKey KeyFor(OmemoEncryptedElement message, JID jid, OmemoManager whom)
             => message.KeyFor(jid, whom.Identity.DeviceId)!;
 
+        /// <summary>
+        /// A storage of a client that keeps one session per device and forgets
+        /// the one before - python-omemo is such a client.
+        /// </summary>
+        private sealed class OneSessionStore : IOmemoStore
+        {
+
+            private readonly OmemoMemoryStore _store = new();
+
+            public OmemoIdentityState? LoadIdentity()
+                => _store.LoadIdentity();
+
+            public void SaveIdentity(OmemoIdentityState state)
+                => _store.SaveIdentity(state);
+
+            public OmemoSessionState? LoadSession(String bareJid, UInt32 deviceId)
+                => _store.LoadSession(bareJid, deviceId);
+
+            public void SaveSession(String bareJid, UInt32 deviceId, OmemoSessionState state)
+                => _store.SaveSession(bareJid, deviceId, state with { Earlier = null });
+
+            public IReadOnlyList<OmemoDeviceRecord> KnownDevices()
+                => _store.KnownDevices();
+
+            public void SaveDevice(OmemoDeviceRecord record)
+                => _store.SaveDevice(record);
+
+        }
+
         #endregion
 
 
@@ -352,6 +381,250 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             Assert.That(await Read(alice, await Write(bob, AliceJid, "yes"), BobJid), Is.EqualTo("yes"),
                         "Bob answers in the new session and not in the one that is gone.");
+
+        }
+
+        #endregion
+
+
+        #region TwoWhoBeginAtOnce_GoOnReadingEachOther()
+
+        /// <summary>
+        /// Both write before either has read anything, and go on like that: the
+        /// messages cross again in every round.
+        /// </summary>
+        /// <remarks>
+        /// Until D153 the first two arrived and nothing after them did. Each
+        /// side took over the session the other had begun and threw its own
+        /// away - the very one the other side had just taken over.
+        /// </remarks>
+        [Test]
+        public async Task TwoWhoBeginAtOnce_GoOnReadingEachOther()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            for (var round = 1; round <= 5; round++)
+            {
+
+                var fromAlice  = await Write(alice, BobJid,   $"a{round}");
+                var fromBob    = await Write(bob,   AliceJid, $"b{round}");
+
+                Assert.That(await Read(bob,   fromAlice, AliceJid), Is.EqualTo($"a{round}"));
+                Assert.That(await Read(alice, fromBob,   BobJid),   Is.EqualTo($"b{round}"));
+
+            }
+
+        }
+
+        #endregion
+
+        #region TwoWhoBeganAtOnce_EndUpInOneSession()
+
+        /// <summary>
+        /// As soon as one of them answers the other, both write in the same
+        /// session, and the key exchange stops going along.
+        /// </summary>
+        [Test]
+        public async Task TwoWhoBeganAtOnce_EndUpInOneSession()
+        {
+
+            var alicesStore  = new OmemoMemoryStore();
+            var bobsStore    = new OmemoMemoryStore();
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(alicesStore, AliceJid, () => bob);
+            bob   = Party(bobsStore,   BobJid,   () => alice);
+
+            // Two each, so that the exchange comes a second time after the
+            // session it belongs to has already been replaced.
+            var a1 = await Write(alice, BobJid,   "a1");
+            var a2 = await Write(alice, BobJid,   "a2");
+            var b1 = await Write(bob,   AliceJid, "b1");
+            var b2 = await Write(bob,   AliceJid, "b2");
+
+            Assert.That(await Read(alice, b1, BobJid),   Is.EqualTo("b1"));
+            Assert.That(await Read(bob,   a1, AliceJid), Is.EqualTo("a1"));
+            Assert.That(await Read(alice, b2, BobJid),   Is.EqualTo("b2"));
+            Assert.That(await Read(bob,   a2, AliceJid), Is.EqualTo("a2"));
+
+            var question  = await Write(alice, BobJid, "a3");
+            Assert.That(await Read(bob, question, AliceJid), Is.EqualTo("a3"));
+
+            var answer    = await Write(bob, AliceJid, "b3");
+            Assert.That(await Read(alice, answer, BobJid),   Is.EqualTo("b3"));
+
+            String InFront(OmemoMemoryStore store, JID jid, OmemoManager whom)
+                => Convert.ToHexString(store.LoadSession(jid.ToString(), whom.Identity.DeviceId)!.Origin!.EphemeralKey);
+
+            Assert.That(InFront(bobsStore, AliceJid, alice), Is.EqualTo(InFront(alicesStore, BobJid, bob)),
+                        "They read each other, but each still writes in a session of its own.");
+
+            Assert.That(new[] { KeyFor(await Write(alice, BobJid,   "a4"), BobJid,   bob).  IsKeyExchange,
+                                KeyFor(await Write(bob,   AliceJid, "b4"), AliceJid, alice).IsKeyExchange },
+                        Is.All.False);
+
+        }
+
+        #endregion
+
+        #region TwoWhoBeginAtOnce_SurviveARestart()
+
+        [Test]
+        public async Task TwoWhoBeginAtOnce_SurviveARestart()
+        {
+
+            var directory = Directory.CreateTempSubdirectory("omemo-crossing-");
+
+            try
+            {
+
+                OmemoManager alice = null!, bob = null!;
+
+                void Restart()
+                {
+                    alice = Party(new OmemoFileStore(Path.Combine(directory.FullName, "alice.json")), AliceJid, () => bob);
+                    bob   = Party(new OmemoFileStore(Path.Combine(directory.FullName, "bob.json")),   BobJid,   () => alice);
+                }
+
+                Restart();
+
+                for (var round = 1; round <= 3; round++)
+                {
+
+                    var fromAlice  = await Write(alice, BobJid,   $"a{round}");
+                    var fromBob    = await Write(bob,   AliceJid, $"b{round}");
+
+                    Restart();
+
+                    Assert.That(await Read(bob,   fromAlice, AliceJid), Is.EqualTo($"a{round}"));
+                    Assert.That(await Read(alice, fromBob,   BobJid),   Is.EqualTo($"b{round}"));
+
+                    Restart();
+
+                }
+
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+
+        }
+
+        #endregion
+
+        #region SomebodyWhoKeepsOneSession_IsFollowedIntoIt()
+
+        /// <summary>
+        /// The other side has replaced its session and kept nothing. What it
+        /// writes next shows which one it is in, and from then on so are we.
+        /// </summary>
+        [Test]
+        public async Task SomebodyWhoKeepsOneSession_IsFollowedIntoIt()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OneSessionStore(),  BobJid,   () => alice);
+
+            var fromAlice  = await Write(alice, BobJid,   "a1");
+            var fromBob    = await Write(bob,   AliceJid, "b1");
+
+            Assert.That(await Read(bob,   fromAlice, AliceJid), Is.EqualTo("a1"));
+            Assert.That(await Read(alice, fromBob,   BobJid),   Is.EqualTo("b1"));
+
+            Assert.That(await Read(alice, await Write(bob,   AliceJid, "b2"), BobJid),   Is.EqualTo("b2"));
+            Assert.That(await Read(bob,   await Write(alice, BobJid,   "a2"), AliceJid), Is.EqualTo("a2"),
+                        "Alice has read Bob in the session he kept, and answers in one he has not.");
+
+        }
+
+        #endregion
+
+        #region AStragglerOfAReplacedSession_IsStillReadable()
+
+        /// <summary>
+        /// The other side begins anew while something is still under way. What
+        /// it wrote before is read all the same - once.
+        /// </summary>
+        [Test]
+        public async Task AStragglerOfAReplacedSession_IsStillReadable()
+        {
+
+            var alicesStore = new OmemoMemoryStore();
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(alicesStore,            AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            Assert.That(await Read(bob,   await Write(alice, BobJid,   "one"), AliceJid), Is.EqualTo("one"));
+            Assert.That(await Read(alice, await Write(bob,   AliceJid, "yes"), BobJid),   Is.EqualTo("yes"));
+
+            var late = await Write(alice, BobJid, "two");
+
+            Assert.That(KeyFor(late, BobJid, bob).IsKeyExchange, Is.False,
+                        "It has nothing with it that says where it belongs.");
+
+            var withoutSessions = new OmemoMemoryStore();
+            withoutSessions.SaveIdentity(alicesStore.LoadIdentity()!);
+            alice = Party(withoutSessions, AliceJid, () => bob);
+
+            Assert.That(await Read(bob, await Write(alice, BobJid, "three"), AliceJid), Is.EqualTo("three"));
+            Assert.That(await Read(bob, late,                                AliceJid), Is.EqualTo("two"));
+            Assert.That(await Read(bob, late,                                AliceJid), Is.Null, "A second time.");
+            Assert.That(await Read(bob, await Write(alice, BobJid, "four"),  AliceJid), Is.EqualTo("four"),
+                        "And what comes in the new one is read as before.");
+
+        }
+
+        #endregion
+
+        #region NotEverySessionIsKept()
+
+        /// <summary>
+        /// The number of earlier sessions has a limit, and the oldest go first.
+        /// </summary>
+        [Test]
+        public async Task NotEverySessionIsKept()
+        {
+
+            var bobsStore = new OmemoMemoryStore();
+            var identity  = new OmemoMemoryStore();
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(identity,  AliceJid, () => bob);
+            bob   = Party(bobsStore, BobJid,   () => alice);
+
+            var late = new List<OmemoEncryptedElement>();
+
+            // One more than fit: the one in front, those behind it, and the
+            // one that has to go.
+            for (var i = 0; i < OmemoSessionState.MaxEarlier + 2; i++)
+            {
+
+                var fresh = new OmemoMemoryStore();
+                fresh.SaveIdentity(identity.LoadIdentity()!);
+                alice = Party(fresh, AliceJid, () => bob);
+
+                Assert.That(await Read(bob, await Write(alice, BobJid, "hello"), AliceJid), Is.EqualTo("hello"));
+
+                late.Add(await Write(alice, BobJid, $"late {i}"));
+
+            }
+
+            var kept = bobsStore.LoadSession(AliceJid.ToString(), alice.Identity.DeviceId)!;
+
+            Assert.That(kept.Earlier,                                Has.Count.EqualTo(OmemoSessionState.MaxEarlier));
+            Assert.That(kept.Earlier!.Select(each => each.Earlier),  Is.All.Null,
+                        "An earlier session that brings its own earlier ones along never ends.");
+
+            Assert.That(await Read(bob, late[0], AliceJid), Is.Null);
+
+            for (var i = 1; i < late.Count; i++)
+                Assert.That(await Read(bob, late[i], AliceJid), Is.EqualTo($"late {i}"));
 
         }
 

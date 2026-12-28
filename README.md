@@ -738,13 +738,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1477
+far sides have always lived. No server has to be set up for any of it — 1484
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1474 | 3 |
-| Debian 13 | 1476 | 1 |
+| Windows | 1481 | 3 |
+| Debian 13 | 1483 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -1343,6 +1343,13 @@ distribution, session store, and the wiring.
   be unreadable with it. An answer is whatever can be read in that session, an
   empty message included. The other way round, a repeated exchange is recognised
   by its one-time key and read in the session that is already there
+- **A replaced session stays readable** (D153). A key exchange from outside
+  takes the place of the session that was there, as §5.6 demands. When two
+  people write to each other for the first time at the same moment, both sides
+  do that, and each then writes in the session the other has just given up. So
+  the replaced one is kept for reading, three of them at most, and it comes to
+  the front again as soon as something arrives in it: that is where the other
+  side is
 - **Blind Trust Before Verification** as the default (`TrustNewDevicesBlindly`).
   A scheme that demands a fingerprint comparison before the first message does
   not get used — and unused encryption protects nobody. Whoever has compared
@@ -1390,13 +1397,16 @@ distribution, session store, and the wiring.
   `EnableOmemoAsync` needs a connection and comes too late for it. `UseOmemo`
   before `ConnectAsync` reads it, `EnableOmemoAsync` afterwards announces the
   device as ever
-- **Two people writing to each other for the first time at the same moment lose
-  the conversation.** Each side takes over the session the other one began, so
-  both write in one the other has just given up. Both first messages arrive and
-  nothing after them does (D152)
-- **Two senders beginning with the same absent device collide.** `X3DH.Initiate`
-  takes the first prekey of the bundle rather than any of them, so both take the
-  same one; whoever is read second cannot be read at all (D152)
+- **Two senders beginning with the same absent device can still collide.** The
+  prekey is drawn at random since D153, as §5.4 asks; before, everybody took the
+  first. With a hundred in the bundle two senders meet once in a hundred times,
+  and what the one read second writes is lost until the other side writes to them.
+  Section 6 suggests keeping a spent prekey until everything that was put aside
+  has been read; that is not done here
+- **After two first messages have crossed, a client that keeps one session can
+  miss something.** It has dropped its own and we write in that one, until
+  something arrives from it. python-omemo answers a key exchange at once, so the
+  gap there is one round trip
 - **A key exchange is not answered on its own.** Section 6 recommends an empty
   message, so that the other side can stop repeating it. Here the first reply
   somebody writes does that

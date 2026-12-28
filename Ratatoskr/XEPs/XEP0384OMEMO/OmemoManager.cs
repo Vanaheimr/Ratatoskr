@@ -17,6 +17,7 @@
 
 #region Usings
 
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 
@@ -716,7 +717,41 @@ public sealed class OmemoManager
                 return (null, OmemoIdentityCheck.New);
             }
 
-            return (DecryptIn(stored, jid, deviceId, entry.Data), OmemoIdentityCheck.Known);
+            var sessions  = stored.All();
+            var message   = OmemoWireFormat.Decode(entry.Data);
+
+            // Nothing in the message says which session it belongs to. The one
+            // in front is right almost always; the earlier ones are asked only
+            // when it is not.
+            ExceptionDispatchInfo? failure = null;
+
+            for (var i = 0; i < sessions.Count; i++)
+            {
+
+                Byte[]             plaintext;
+                OmemoSessionState  advanced;
+
+                try
+                {
+                    (plaintext, advanced) = ReadIn(sessions[i], message);
+                }
+                catch (Exception e)
+                {
+                    failure ??= ExceptionDispatchInfo.Capture(e);
+                    continue;
+                }
+
+                SaveInFront(jid, deviceId, advanced, sessions, i);
+
+                return (plaintext, OmemoIdentityCheck.Known);
+
+            }
+
+            // What the session in front had to say about it is the reason worth
+            // reporting. That it did not fit into older ones either is not news.
+            failure!.Throw();
+
+            return (null, OmemoIdentityCheck.Known);
 
         }
         finally
@@ -727,35 +762,52 @@ public sealed class OmemoManager
     }
 
     /// <summary>
-    /// Decrypts a message in an existing session and stores how far it got.
-    /// Only under the gate of that session.
+    /// Decrypts a message in one session, and gives back the session as it
+    /// stands afterwards. Nothing is stored here.
     /// </summary>
     /// <remarks>
     /// Whatever can be read here is an answer, and with it the key exchange of
     /// a session begun here has done its work: only somebody who received it
-    /// can write in this session. What cannot be read throws, and then nothing
-    /// is stored - neither the step of the ratchet nor the answer.
+    /// can write in this session. What cannot be read throws, and then there is
+    /// nothing to store - neither the step of the ratchet nor the answer.
     /// </remarks>
-    private Byte[] DecryptIn(OmemoSessionState  session,
-                             JID                jid,
-                             UInt32             deviceId,
-                             Byte[]             message)
+    private static (Byte[] Plaintext, OmemoSessionState Session) ReadIn(OmemoSessionState  session,
+                                                                        RatchetMessage     message)
     {
 
         var ratchet    = DoubleRatchet.Import(session.Ratchet);
-        var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(message), session.AssociatedData);
+        var plaintext  = ratchet.Decrypt(message, session.AssociatedData);
 
-        _store.SaveSession(jid.ToString(), deviceId,
-                           session with {
-                               Ratchet  = ratchet.Export(),
-                               Origin   = session.Origin is null
-                                              ? null
-                                              : session.Origin with { Answered = true }
-                           });
-
-        return plaintext;
+        return (plaintext,
+                session with {
+                    Ratchet  = ratchet.Export(),
+                    Origin   = session.Origin is null
+                                   ? null
+                                   : session.Origin with { Answered = true }
+                });
 
     }
+
+    /// <summary>
+    /// Stores the session a message has just been read in, and puts it in front
+    /// of the others. Only under the gate of these sessions.
+    /// </summary>
+    /// <remarks>
+    /// <b>In front, because that is where the other side writes.</b> A
+    /// counterpart that keeps one session and no more - python-omemo does - has
+    /// this one and none of the others, so an answer in any other would be lost
+    /// on it. Two that keep them all could go on in either; following each
+    /// other they end up in the same one with the first message that is an
+    /// answer to another.
+    /// </remarks>
+    private void SaveInFront(JID                               jid,
+                             UInt32                            deviceId,
+                             OmemoSessionState                 session,
+                             IReadOnlyList<OmemoSessionState>  sessions,
+                             Int32                             index)
+
+        => _store.SaveSession(jid.ToString(), deviceId,
+                              session.InFrontOf(sessions.Where((_, i) => i != index)));
 
     /// <summary>
     /// Reads the message of a key exchange in the session that already came out
@@ -764,8 +816,10 @@ public sealed class OmemoManager
     /// <remarks>
     /// A key exchange arrives with every message until its sender has had an
     /// answer (section 4.3), so the second one is the ordinary case and not a
-    /// replay. It belongs to the session that is there; a second one cannot be
-    /// built from it, because the prekey it names was spent by the first.
+    /// replay. It belongs to the session that is there - in front or behind,
+    /// where one begun here at the same moment has taken its place. A second
+    /// one cannot be built from it, because the prekey it names was spent by
+    /// the first.
     ///
     /// <b>A session stored before its origin was written down cannot be asked
     /// whether it is the one.</b> There the message itself is: if it can be read
@@ -783,30 +837,61 @@ public sealed class OmemoManager
         if (stored is null)
             return null;
 
-        if (stored.Origin is not null)
-            return stored.Origin.IsRepeatedBy(exchange)
-                       ? DecryptIn(stored, jid, deviceId, exchange.Message)
-                       : null;
+        var sessions  = stored.All();
+        var message   = OmemoWireFormat.Decode(exchange.Message);
 
-        if (!stored.AssociatedData.AsSpan().StartsWith(exchange.IdentityKey))
-            return null;
+        for (var i = 0; i < sessions.Count; i++)
+        {
 
-        try
-        {
-            return DecryptIn(stored with {
-                                 Origin = new OmemoSessionOrigin(BegunHere:       false,
-                                                                 PreKeyId:        exchange.PreKeyId,
-                                                                 SignedPreKeyId:  exchange.SignedPreKeyId,
-                                                                 EphemeralKey:    exchange.EphemeralKey)
-                             },
-                             jid, deviceId, exchange.Message);
+            if (sessions[i].Origin?.IsRepeatedBy(exchange) != true)
+                continue;
+
+            var (plaintext, advanced) = ReadIn(sessions[i], message);
+
+            SaveInFront(jid, deviceId, advanced, sessions, i);
+
+            return plaintext;
+
         }
-        catch (CryptographicException)
+
+        for (var i = 0; i < sessions.Count; i++)
         {
-            return null;
+
+            if (sessions[i].Origin is not null ||
+                !sessions[i].AssociatedData.AsSpan().StartsWith(exchange.IdentityKey))
+                continue;
+
+            Byte[]             plaintext;
+            OmemoSessionState  advanced;
+
+            try
+            {
+                (plaintext, advanced) = ReadIn(sessions[i] with { Origin = OriginOf(exchange) }, message);
+            }
+            catch (CryptographicException)
+            {
+                continue;
+            }
+
+            SaveInFront(jid, deviceId, advanced, sessions, i);
+
+            return plaintext;
+
         }
+
+        return null;
 
     }
+
+    /// <summary>
+    /// Where a session comes from that was begun over there with this exchange.
+    /// </summary>
+    private static OmemoSessionOrigin OriginOf(OmemoKeyExchange exchange)
+
+        => new (BegunHere:       false,
+                PreKeyId:        exchange.PreKeyId,
+                SignedPreKeyId:  exchange.SignedPreKeyId,
+                EphemeralKey:    exchange.EphemeralKey);
 
     /// <summary>
     /// Accepts a key exchange: reads its message in the session it has already
@@ -889,6 +974,15 @@ public sealed class OmemoManager
             var ratchet   = DoubleRatchet.InitiateAsReceiver(x3dh.SharedSecret, Identity.SignedPreKeyFor(exchange.SignedPreKeyId)!);
             var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(exchange.Message), x3dh.AssociatedData);
 
+            // The new session takes the place of the one that was there, as
+            // section 5.6 has it - and the one that was there stays readable.
+            // It may be one begun here a moment ago, which the other side is
+            // about to go on in.
+            var session = new OmemoSessionState(ratchet.Export(),
+                                                x3dh.AssociatedData,
+                                                OriginOf(exchange)).
+                              InFrontOf(_store.LoadSession(jid.ToString(), deviceId)?.All() ?? []);
+
             var spent = x3dh.UsedPreKeyId is not null;
 
             if (spent)
@@ -897,13 +991,7 @@ public sealed class OmemoManager
             lock (_lock)
             {
 
-                _store.SaveSession(jid.ToString(), deviceId,
-                                   new OmemoSessionState(ratchet.Export(),
-                                                         x3dh.AssociatedData,
-                                                         new OmemoSessionOrigin(BegunHere:       false,
-                                                                                PreKeyId:        exchange.PreKeyId,
-                                                                                SignedPreKeyId:  exchange.SignedPreKeyId,
-                                                                                EphemeralKey:    exchange.EphemeralKey)));
+                _store.SaveSession(jid.ToString(), deviceId, session);
 
                 // The prekey used up is gone - that belongs stored at once,
                 // otherwise it would be back after a restart and the message

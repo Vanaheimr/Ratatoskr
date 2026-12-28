@@ -130,7 +130,20 @@ public sealed record OmemoStoredPreKey(UInt32 Id, Byte[] PrivateKey);
 /// it was kept, and then null: such a session is not announced again by
 /// whoever began it, and whoever was called recognises it by its messages.
 /// </param>
+/// <param name="Earlier">
+/// The sessions with the same device this one has taken the place of, the most
+/// recent first - or null when there are none. They are read in and not
+/// written in, and have no earlier ones of their own.
+/// </param>
 /// <remarks>
+/// <b>The earlier ones are kept because two people may begin at the same
+/// moment.</b> A key exchange from outside replaces the session that is there
+/// (XEP-0384, section 5.6), and when both sides have just begun one, both
+/// replace: each then writes in the session the other has given up, and
+/// nothing is readable from there on in either direction. Neither side can see
+/// it coming, and no rule about which session wins helps against a counterpart
+/// that does not follow it. Being able to read in both is what does.
+///
 /// <b>The associated data belongs to the session and not to the ratchet</b>,
 /// which is why it stands here beside it and not in the
 /// <see cref="RatchetState"/>: the ratchet is handed it at every call and does
@@ -143,7 +156,42 @@ public sealed record OmemoStoredPreKey(UInt32 Id, Byte[] PrivateKey);
 /// </remarks>
 public sealed record OmemoSessionState(RatchetState         Ratchet,
                                        Byte[]               AssociatedData,
-                                       OmemoSessionOrigin?  Origin = null);
+                                       OmemoSessionOrigin?  Origin = null,
+                                       IReadOnlyList<OmemoSessionState>?  Earlier = null)
+{
+
+    /// <summary>
+    /// How many earlier sessions are kept.
+    /// </summary>
+    /// <remarks>
+    /// Two people beginning at once need one. The others are for a counterpart
+    /// that begins anew more than once while something is still under way. It is
+    /// a small number on purpose: every one of them is keys on the disk, and a
+    /// message nobody can read is tried in all of them.
+    /// </remarks>
+    public const Int32 MaxEarlier = 3;
+
+    /// <summary>
+    /// This session and the earlier ones, in the order they are tried in - each
+    /// of them on its own.
+    /// </summary>
+    public IReadOnlyList<OmemoSessionState> All()
+        => [this with { Earlier = null }, .. Earlier ?? []];
+
+    /// <summary>
+    /// This session in front of the given ones: from now on it is the one that
+    /// is written in. What is too many falls off at the end.
+    /// </summary>
+    public OmemoSessionState InFrontOf(IEnumerable<OmemoSessionState> Others)
+    {
+
+        OmemoSessionState[] earlier = [.. Others.Take(MaxEarlier)];
+
+        return this with { Earlier = earlier.Length > 0 ? earlier : null };
+
+    }
+
+}
 
 /// <summary>
 /// The key exchange a session came out of.
