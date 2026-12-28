@@ -67,9 +67,9 @@ jobs:
 
       # Same side-by-side checkout as ci.yml: Ratatoskr.csproj and
       # RatatoskrTests.csproj reference ..\..\Hermod\... — a SIBLING directory —
-      # and Hermod in turn reaches for ..\..\Styx the same way, and Styx for
-      # ..\..\MetrologicalCBOR.NET. None is pinned; all come as their
-      # default branch has them, which is master.
+      # and Hermod in turn reaches for ..\..\Styx and ..\..\TOTP.NET the same
+      # way, and Styx for ..\..\MetrologicalCBOR.NET. None is pinned; all come
+      # as their default branch has them, which is master.
       - uses: actions/checkout@v7
         with:
           path: Ratatoskr
@@ -89,9 +89,14 @@ jobs:
           repository: Vanaheimr/MetrologicalCBOR.NET
           path: MetrologicalCBOR.NET
 
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/TOTP.NET
+          path: TOTP.NET
+
       # The premise of the run, written down. On a night that goes red without
-      # a commit here, the first question is which of the three libraries
-      # underneath moved, and the answer is otherwise a `git log` against three
+      # a commit here, the first question is which of the four libraries
+      # underneath moved, and the answer is otherwise a `git log` against four
       # repositories at a guessed time of day. `shell: bash` so one script
       # serves both legs — the Windows default is PowerShell, where
       # `>> "$GITHUB_STEP_SUMMARY"` is a parse error rather than a redirection.
@@ -107,7 +112,7 @@ jobs:
           {
             echo "### Revisions under test (${{ matrix.leg }})"
             echo '```'
-            for r in Ratatoskr Hermod Styx MetrologicalCBOR.NET; do
+            for r in Ratatoskr Hermod Styx MetrologicalCBOR.NET TOTP.NET; do
               printf '%-20s %s\n' "$r" "$(git -C "$r" log -1 --format='%H  %ci  %s')"
             done
             echo '```'

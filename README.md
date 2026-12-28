@@ -712,10 +712,10 @@ know nothing about the transport — which makes them testable independently of
 dotnet test RatatoskrTests/RatatoskrTests.csproj
 ```
 
-The build looks for three repositories beside this one, and there are no
-submodules that would bring them: `../Hermod`, `../Styx` — which Hermod
-references — and `../MetrologicalCBOR.NET`, which Styx has referenced since
-20 Dec 2026.
+The build looks for four repositories beside this one, and there are no
+submodules that would bring them: `../Hermod`, `../Styx` and `../TOTP.NET` —
+which Hermod references, the latter since 28 Dec 2026 — and
+`../MetrologicalCBOR.NET`, which Styx has referenced since 20 Dec 2026.
 
 NUnit 5.0.0, NUnit3TestAdapter 6.3.1, Test.Sdk 18.12.0. The fixtures are
 grouped by topic; the namespace stays flat,

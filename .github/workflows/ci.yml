@@ -110,15 +110,15 @@ jobs:
         if: runner.os == 'Linux'
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git libicu76 libssl3t64 libstdc++6 tzdata
 
-      # Four checkouts side by side, because this repository cannot be built
+      # Five checkouts side by side, because this repository cannot be built
       # on its own. Ratatoskr.csproj and RatatoskrTests.csproj reference
       # ..\..\Hermod\Hermod\Hermod.csproj - a SIBLING directory - and Hermod in
-      # turn references ..\..\Styx\... the same way, as Styx does
-      # ..\..\MetrologicalCBOR.NET\... since 20 Dec 2026. There are no
-      # submodules for any of them, so the layout the relative paths assume has
-      # to be reproduced by hand:
+      # turn references ..\..\Styx\... the same way and, since 28 Dec 2026,
+      # ..\..\TOTP.NET\..., as Styx does ..\..\MetrologicalCBOR.NET\... since
+      # 20 Dec 2026. There are no submodules for any of them, so the layout the
+      # relative paths assume has to be reproduced by hand:
       #
-      #   Ratatoskr/   Hermod/   Styx/   MetrologicalCBOR.NET/
+      #   Ratatoskr/   Hermod/   Styx/   MetrologicalCBOR.NET/   TOTP.NET/
       #
       # Note what this does not do: pin any of them. We build against Hermod
       # master and Styx master, so a breaking change over there turns this red
@@ -143,6 +143,11 @@ jobs:
         with:
           repository: Vanaheimr/MetrologicalCBOR.NET
           path: MetrologicalCBOR.NET
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/TOTP.NET
+          path: TOTP.NET
 
       - uses: actions/setup-dotnet@v6
         with:
