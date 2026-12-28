@@ -733,13 +733,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1451
+far sides have always lived. No server has to be set up for any of it — 1463
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1448 | 3 |
-| Debian 13 | 1450 | 1 |
+| Windows | 1460 | 3 |
+| Debian 13 | 1462 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
