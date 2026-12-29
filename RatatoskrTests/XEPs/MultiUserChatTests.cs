@@ -481,6 +481,85 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region NoLongerAMemberIsNotTheRoomBecomingMembersOnly(Code)
+
+        /// <summary>
+        /// 321 is about the person and 322 about the room.
+        /// </summary>
+        /// <remarks>
+        /// Written as the numbers of the specification and not as the names of
+        /// this library: the names were on the wrong numbers, and a test that
+        /// uses them agrees with whatever they stand for.
+        /// </remarks>
+        [TestCase(321)]
+        [TestCase(322)]
+        public async Task NoLongerAMemberIsNotTheRoomBecomingMembersOnly(Int32 Code)
+        {
+
+            await JoinAsync();
+
+            MucUserInfo? why = null;
+            _muc.OnRoomLeft += (t, s, room, info, ct) => { why = info; return Task.CompletedTask; };
+
+            await Deliver(Presence("me", type: "unavailable", role: "none", status: [110, Code]));
+
+            Assert.That(why, Is.Not.Null, "Nobody was told we are out of the room.");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(why!.Has(MucStatus.RemovedByAffiliationChange), Is.EqualTo(Code == 321));
+                Assert.That(why!.Has(MucStatus.MembersOnly),                Is.EqualTo(Code == 322));
+            });
+
+        }
+
+        #endregion
+
+        #region ARoomSaysWhenItStopsShowingAddresses()
+
+        /// <summary>
+        /// Whether a room names its occupants can change while one is in it, in
+        /// both directions - and it decides whether anything there can be
+        /// encrypted.
+        /// </summary>
+        /// <remarks>
+        /// 173 was not known, so the lock stayed on in a room that had stopped
+        /// naming its occupants. A moderator still sees every address there and
+        /// goes on encrypting, and whoever comes in afterwards cannot tell who
+        /// wrote it and reads nothing.
+        /// </remarks>
+        [Test]
+        public async Task ARoomSaysWhenItStopsShowingAddresses()
+        {
+
+            var joining = _muc.JoinAsync(Room, "me");
+
+            await Deliver(Presence("bob", realJid: "bob@example.org/phone"));
+            await Deliver(Presence("me", role: "moderator", status: [110, 100]));
+
+            var room = (await joining).Room!;
+
+            Task<Boolean> Reconfigured(Int32 Code)
+                => _muc.ProcessMessageAsync(
+                       XElement.Parse($"<message xmlns='jabber:client' from='{Room}' to='me@example/home' type='groupchat'>" +
+                                      $"<x xmlns='http://jabber.org/protocol/muc#user'><status code='{Code}'/></x></message>"),
+                       JID.Parse($"{Room}")
+                   );
+
+            Assert.That(OmemoRooms.WhyNot(room),   Is.Null);
+
+            Assert.That(await Reconfigured(173),   Is.True, "The notice was not recognised as one.");
+            Assert.That(room.IsNonAnonymous,       Is.False);
+            Assert.That(OmemoRooms.WhyNot(room),   Does.Contain("semi-anonymous"));
+
+            Assert.That(await Reconfigured(172),   Is.True);
+            Assert.That(room.IsNonAnonymous,       Is.True);
+            Assert.That(OmemoRooms.WhyNot(room),   Is.Null);
+
+        }
+
+        #endregion
+
         #region SomebodyElseLeavingIsNotUsLeaving()
 
         /// <summary>

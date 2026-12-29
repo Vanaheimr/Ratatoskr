@@ -145,7 +145,7 @@ public static class MucStatus
     /// <summary>The room shows real addresses to everybody in it.</summary>
     public const int NonAnonymous = 100;
 
-    /// <summary>Your own affiliation changed while you were in the room.</summary>
+    /// <summary>Your own affiliation changed while you were <b>not</b> in the room.</summary>
     public const int AffiliationChanged = 101;
 
     /// <summary>The room is logged in public.</summary>
@@ -174,11 +174,17 @@ public static class MucStatus
     /// <summary>Kicked.</summary>
     public const int Kicked = 307;
 
-    /// <summary>Removed because the room became members-only.</summary>
-    public const int MembersOnly = 321;
+    /// <summary>
+    /// Removed because of a change of affiliation (section 9.4): the room is
+    /// members-only, and this one is no longer a member.
+    /// </summary>
+    public const int RemovedByAffiliationChange = 321;
 
-    /// <summary>Removed because the room became semi-anonymous.</summary>
-    public const int SemiAnonymous = 322;
+    /// <summary>
+    /// Removed because the room became members-only, and this one is not a
+    /// member (section 10.2).
+    /// </summary>
+    public const int MembersOnly = 322;
 
     /// <summary>
     /// The room's configuration changed (section 10.2.1). What changed is not
@@ -200,6 +206,17 @@ public static class MucStatus
     /// presence of their own - see <see cref="OmemoRooms"/>.
     /// </remarks>
     public const int NowNonAnonymous = 172;
+
+    /// <summary>
+    /// The room has become semi-anonymous (section 10.2.1).
+    /// </summary>
+    /// <remarks>
+    /// The other direction of <see cref="NowNonAnonymous"/>, and a message like
+    /// it. Until 29 Dec 2026 it was looked for under 322, which is a removal and
+    /// says nothing about addresses - so a room that stopped naming its
+    /// occupants went on counting as one that does.
+    /// </remarks>
+    public const int NowSemiAnonymous = 173;
 
     /// <summary>Removed because the service is shutting down.</summary>
     public const int Shutdown = 332;

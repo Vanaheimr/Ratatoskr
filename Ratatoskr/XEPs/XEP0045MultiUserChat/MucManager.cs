@@ -979,7 +979,7 @@ public sealed class MucManager
         // watching presences for what a room is never hears about it - ours did
         // not until the OMEMO-in-rooms lane went looking.
         //
-        // 172 and 322 are the two that change what this client may do: whether
+        // 172 and 173 are the two that change what this client may do: whether
         // the room names its occupants decides whether anything in it can be
         // encrypted at all. 104 says something else changed and does not say
         // what.
@@ -993,11 +993,11 @@ public sealed class MucManager
             if (info.Has(MucStatus.NowNonAnonymous))
                 room.IsNonAnonymous = true;
 
-            if (info.Has(MucStatus.SemiAnonymous))
+            if (info.Has(MucStatus.NowSemiAnonymous))
                 room.IsNonAnonymous = false;
 
-            if (info.Has(MucStatus.NowNonAnonymous) ||
-                info.Has(MucStatus.SemiAnonymous)   ||
+            if (info.Has(MucStatus.NowNonAnonymous)  ||
+                info.Has(MucStatus.NowSemiAnonymous) ||
                 info.Has(MucStatus.ConfigurationChanged))
             {
 
