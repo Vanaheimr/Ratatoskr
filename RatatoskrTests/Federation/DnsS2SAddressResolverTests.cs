@@ -103,8 +103,6 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             var zone = new InMemoryDNSZone();
             zone.Add(entries);
 
-            var port = FreePort();
-
             _dnsServer = new DNSServer(
                              new AuthoritativeDNSRequestHandler(zone),
                              new DNSServerOptions {
@@ -112,13 +110,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                                  EnableUDPMulticast  = false,
                                  EnableTCPUnicast    = false,
                                  UDPUnicastSocket    = new IPSocket(IPv4Address.Localhost,
-                                                                    IPPort.Parse(port))
+                                                                    IPPort.Zero)
                              });
 
             await _dnsServer.Start();
 
             _dnsClient = new DNSClient(IPv4Address.Localhost,
-                                       IPPort.Parse(port),
+                                       _dnsServer.ActiveUDPUnicastSocket!.Value.Port,
                                        QueryTimeout:   TimeSpan.FromSeconds(5),
                                        UseQueryCache:  false);
 

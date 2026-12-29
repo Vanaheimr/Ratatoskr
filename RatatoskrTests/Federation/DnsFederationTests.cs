@@ -17,8 +17,6 @@
 
 #region Usings
 
-using System.Net.Sockets;
-
 using NUnit.Framework;
 
 using org.GraphDefined.Vanaheimr.Hermod;
@@ -81,20 +79,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             _left.Start();
             _right.Start();
 
-            // The ports are chosen beforehand, because otherwise the cat bites
-            // its own tail: the zone file needs the ports, and the S2S branches
-            // need the resolver, which cannot answer without a zone. The same
-            // procedure as everywhere else in the project where a free port is
-            // needed.
-            var portLeft   = FreeTcpPort();
-            var portRight  = FreeTcpPort();
-
+            // Everybody takes a free port and keeps it, and the zone is filled
+            // last: it needs the ports of the S2S branches, and those need the
+            // resolver, but nobody asks it anything before the first message.
+            // Until 30 Dec 2026 the ports were looked for beforehand and let go
+            // again, and with other tests running beside this one somebody else
+            // was quicker now and then.
             var zone = new InMemoryDNSZone();
-
-            zone.Add(SrvEntry("_xmpp-server._tcp.left.example.",  portLeft),
-                     SrvEntry("_xmpp-server._tcp.right.example.", portRight));
-
-            var dnsPort = FreeUdpPort();
 
             _dnsServer = new DNSServer(
                              new AuthoritativeDNSRequestHandler(zone),
@@ -103,29 +94,32 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                                  EnableUDPMulticast  = false,
                                  EnableTCPUnicast    = false,
                                  UDPUnicastSocket    = new IPSocket(IPv4Address.Localhost,
-                                                                    IPPort.Parse(dnsPort))
+                                                                    IPPort.Zero)
                              });
 
             await _dnsServer.Start();
 
             var dnsClient = new DNSClient(IPv4Address.Localhost,
-                                          IPPort.Parse(dnsPort),
+                                          _dnsServer.ActiveUDPUnicastSocket!.Value.Port,
                                           QueryTimeout:   TimeSpan.FromSeconds(5),
                                           UseQueryCache:  false);
 
             // Both sides get the same resolver and not a single far end by
             // hand.
-            _leftLinks = new TcpServerLinks(_left, portLeft, TcpTlsMode.StartTls)
+            _leftLinks = new TcpServerLinks(_left, mode: TcpTlsMode.StartTls)
                           {
                               AddressResolver       = new DnsS2SAddressResolver(dnsClient),
                               DefaultPeerValidator  = _right.IsOwnCertificate
                           };
 
-            _rightLinks = new TcpServerLinks(_right, portRight, TcpTlsMode.StartTls)
+            _rightLinks = new TcpServerLinks(_right, mode: TcpTlsMode.StartTls)
                            {
                                AddressResolver       = new DnsS2SAddressResolver(dnsClient),
                                DefaultPeerValidator  = _left.IsOwnCertificate
                            };
+
+            zone.Add(SrvEntry("_xmpp-server._tcp.left.example.",  _leftLinks.Port),
+                     SrvEntry("_xmpp-server._tcp.right.example.", _rightLinks.Port));
 
         }
 
@@ -157,29 +151,6 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         #endregion
 
         #region Helper functions
-
-        private static Int32 FreeUdpPort()
-        {
-
-            var l     = new UdpClient(0, AddressFamily.InterNetwork);
-            var port  = ((System.Net.IPEndPoint) l.Client.LocalEndPoint!).Port;
-            l.Close();
-
-            return port;
-
-        }
-
-        private static Int32 FreeTcpPort()
-        {
-
-            var l = new TcpListener(System.Net.IPAddress.Loopback, 0);
-            l.Start();
-            var port = ((System.Net.IPEndPoint) l.LocalEndpoint).Port;
-            l.Stop();
-
-            return port;
-
-        }
 
         private static SRV SrvEntry(String serviceName, Int32 port)
 
