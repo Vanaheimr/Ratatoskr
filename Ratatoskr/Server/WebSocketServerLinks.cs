@@ -18,7 +18,6 @@
 #region Usings
 
 using System.Net.Security;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -26,10 +25,6 @@ using System.Text;
 using org.GraphDefined.Vanaheimr.Illias;
 using org.GraphDefined.Vanaheimr.Hermod;
 using org.GraphDefined.Vanaheimr.Hermod.WebSocket;
-
-// See XMPPServer.cs: Hermod's IPAddress hides the one from System.Net, the
-// alias clears that up.
-using IPAddress = System.Net.IPAddress;
 
 #endregion
 
@@ -187,11 +182,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         {
 
             _localServer  = localServer;
-            Port          = port > 0 ? port : FreeTcpPort();
             Certificate   = localServer.Certificate;
 
-            _listener = new S2SWebSocketListener(this, IPPort.Parse(Port), Certificate);
+            // Port 0 goes to the listener as it is, and what it was given is
+            // read off afterwards. Looking for a free port first and letting go
+            // of it again leaves a gap in which somebody else can take it.
+            _listener     = new S2SWebSocketListener(this,
+                                                     port > 0 ? IPPort.Parse(port) : IPPort.Zero,
+                                                     Certificate);
+
             _listener.Start().GetAwaiter().GetResult();
+
+            Port          = _listener.TCPPort.ToUInt16();
 
             localServer.ServerLinks = this;
 
@@ -841,22 +843,6 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 }
 
             }
-
-        }
-
-        #endregion
-
-        #region (private) FreeTcpPort()
-
-        private static Int32 FreeTcpPort()
-        {
-
-            var l = new TcpListener(IPAddress.Loopback, 0);
-            l.Start();
-            var port = ((System.Net.IPEndPoint) l.LocalEndpoint).Port;
-            l.Stop();
-
-            return port;
 
         }
 
