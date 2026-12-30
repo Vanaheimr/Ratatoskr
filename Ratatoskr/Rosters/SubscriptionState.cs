@@ -15,16 +15,19 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The subscription state of a roster entry (RFC 6121, section 2.1.2.5).
-/// </summary>
-public enum SubscriptionState
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    None,
-    To,
-    From,
-    Both,
-    Remove
+
+    /// <summary>
+    /// The subscription state of a roster entry (RFC 6121, section 2.1.2.5).
+    /// </summary>
+    public enum SubscriptionState
+    {
+        None,
+        To,
+        From,
+        Both,
+        Remove
+    }
+
 }

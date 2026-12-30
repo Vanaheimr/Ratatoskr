@@ -15,16 +15,19 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0085: Chat State Notifications
-/// </summary>
-public enum ChatState
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    Active,      // the user is active in the chat
-    Composing,   // the user is typing just now
-    Paused,      // the user has stopped typing
-    Inactive,    // the user is inactive
-    Gone         // the user has left the chat
+
+    /// <summary>
+    /// XEP-0085: Chat State Notifications
+    /// </summary>
+    public enum ChatState
+    {
+        Active,      // the user is active in the chat
+        Composing,   // the user is typing just now
+        Paused,      // the user has stopped typing
+        Inactive,    // the user is inactive
+        Gone         // the user has left the chat
+    }
+
 }

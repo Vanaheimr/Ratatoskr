@@ -15,14 +15,17 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0030: The result of a disco#items query.
-/// </summary>
-public sealed class DiscoItems
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public string From { get; init; } = "";
-    public string? Node { get; init; }
-    public List<DiscoItem> Items { get; } = [];
+
+    /// <summary>
+    /// XEP-0030: The result of a disco#items query.
+    /// </summary>
+    public sealed class DiscoItems
+    {
+        public string From { get; init; } = "";
+        public string? Node { get; init; }
+        public List<DiscoItem> Items { get; } = [];
+    }
+
 }

@@ -15,42 +15,45 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The state of a subscription (XEP-0060, section 12.19).
-/// </summary>
-/// <remarks>
-/// <b>Four states and not two.</b> "Subscribed or not" would be the obvious
-/// shortening and exactly the one a client founders on: a
-/// <see cref="Pending"/> looks like a consent - the service has accepted the
-/// request - but is none. Whoever throws the two together takes themselves for
-/// subscribed while somebody is still deciding about it, and wonders about the
-/// notifications that do not come.
-/// </remarks>
-public enum PubSubSubscriptionState
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// No subscription.
+    /// The state of a subscription (XEP-0060, section 12.19).
     /// </summary>
-    None,
+    /// <remarks>
+    /// <b>Four states and not two.</b> "Subscribed or not" would be the obvious
+    /// shortening and exactly the one a client founders on: a
+    /// <see cref="Pending"/> looks like a consent - the service has accepted the
+    /// request - but is none. Whoever throws the two together takes themselves for
+    /// subscribed while somebody is still deciding about it, and wonders about the
+    /// notifications that do not come.
+    /// </remarks>
+    public enum PubSubSubscriptionState
+    {
 
-    /// <summary>
-    /// Applied for but not yet approved - the node demands the consent of its
-    /// owner.
-    /// </summary>
-    Pending,
+        /// <summary>
+        /// No subscription.
+        /// </summary>
+        None,
 
-    /// <summary>
-    /// Accepted, but the service still expects the configuration of the
-    /// subscription before it sends anything.
-    /// </summary>
-    Unconfigured,
+        /// <summary>
+        /// Applied for but not yet approved - the node demands the consent of its
+        /// owner.
+        /// </summary>
+        Pending,
 
-    /// <summary>
-    /// Subscribed - from here on notifications come.
-    /// </summary>
-    Subscribed
+        /// <summary>
+        /// Accepted, but the service still expects the configuration of the
+        /// subscription before it sends anything.
+        /// </summary>
+        Unconfigured,
+
+        /// <summary>
+        /// Subscribed - from here on notifications come.
+        /// </summary>
+        Subscribed
+
+    }
 
 }

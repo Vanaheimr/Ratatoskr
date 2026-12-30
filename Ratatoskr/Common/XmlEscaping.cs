@@ -15,39 +15,42 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// Escaping of XML special characters, for attribute values and text content.
-///
-/// Replaces the private XmlEscape helpers that used to be duplicated across six
-/// classes. The old copies in PingManager, DiscoManager and ChatMarkers did not
-/// escape the double quote - harmless for the stanzas built in here (all
-/// attributes use single quotes), but inconsistent.
-/// </summary>
-public static class XmlEscaping
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public static string Escape(string text) =>
-        text.Replace("&", "&amp;")
-            .Replace("<", "&lt;")
-            .Replace(">", "&gt;")
-            .Replace("'", "&apos;")
-            .Replace("\"", "&quot;");
 
     /// <summary>
-    /// The way back - for the places that read a stanza with a pattern instead
-    /// of taking it apart.
+    /// Escaping of XML special characters, for attribute values and text content.
+    ///
+    /// Replaces the private XmlEscape helpers that used to be duplicated across six
+    /// classes. The old copies in PingManager, DiscoManager and ChatMarkers did not
+    /// escape the double quote - harmless for the stanzas built in here (all
+    /// attributes use single quotes), but inconsistent.
     /// </summary>
-    /// <remarks>
-    /// <b>The ampersand last</b>, and that is the whole of the care needed
-    /// here: whoever replaces it first turns <c>&amp;amp;lt;</c> into a
-    /// <c>&lt;</c> - a text about a character becomes the character. An XML
-    /// reader does not have this problem; a pattern over the raw frame does.
-    /// </remarks>
-    public static string Unescape(string text) =>
-        text.Replace("&lt;",   "<")
-            .Replace("&gt;",   ">")
-            .Replace("&apos;", "'")
-            .Replace("&quot;", "\"")
-            .Replace("&amp;",  "&");
+    public static class XmlEscaping
+    {
+        public static string Escape(string text) =>
+            text.Replace("&", "&amp;")
+                .Replace("<", "&lt;")
+                .Replace(">", "&gt;")
+                .Replace("'", "&apos;")
+                .Replace("\"", "&quot;");
+
+        /// <summary>
+        /// The way back - for the places that read a stanza with a pattern instead
+        /// of taking it apart.
+        /// </summary>
+        /// <remarks>
+        /// <b>The ampersand last</b>, and that is the whole of the care needed
+        /// here: whoever replaces it first turns <c>&amp;amp;lt;</c> into a
+        /// <c>&lt;</c> - a text about a character becomes the character. An XML
+        /// reader does not have this problem; a pattern over the raw frame does.
+        /// </remarks>
+        public static string Unescape(string text) =>
+            text.Replace("&lt;",   "<")
+                .Replace("&gt;",   ">")
+                .Replace("&apos;", "'")
+                .Replace("&quot;", "\"")
+                .Replace("&amp;",  "&");
+    }
+
 }

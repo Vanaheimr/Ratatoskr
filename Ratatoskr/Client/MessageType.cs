@@ -15,46 +15,49 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The kind of a message (RFC 6121, section 5.2.2).
-/// </summary>
-/// <remarks>
-/// The difference is not decoration: it decides where a message belongs in the
-/// user interface and whether a reply is expected at all. Up to here everything
-/// arrived alike, and the recipient could not tell the shout of a news agency
-/// from the line of an acquaintance.
-/// </remarks>
-public enum MessageType
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// A single message outside of a conversation - and the default when the
-    /// attribute is missing or unknown.
+    /// The kind of a message (RFC 6121, section 5.2.2).
     /// </summary>
-    Normal,
+    /// <remarks>
+    /// The difference is not decoration: it decides where a message belongs in the
+    /// user interface and whether a reply is expected at all. Up to here everything
+    /// arrived alike, and the recipient could not tell the shout of a news agency
+    /// from the line of an acquaintance.
+    /// </remarks>
+    public enum MessageType
+    {
 
-    /// <summary>
-    /// Part of a one-on-one conversation.
-    /// </summary>
-    Chat,
+        /// <summary>
+        /// A single message outside of a conversation - and the default when the
+        /// attribute is missing or unknown.
+        /// </summary>
+        Normal,
 
-    /// <summary>
-    /// From a multi-user room (XEP-0045).
-    /// </summary>
-    GroupChat,
+        /// <summary>
+        /// Part of a one-on-one conversation.
+        /// </summary>
+        Chat,
 
-    /// <summary>
-    /// A shout: a report, a notification, a stock price - "no reply is
-    /// expected".
-    /// </summary>
-    Headline,
+        /// <summary>
+        /// From a multi-user room (XEP-0045).
+        /// </summary>
+        GroupChat,
 
-    /// <summary>
-    /// The answer to a message the peer could not process. It carries no
-    /// payload but the reason.
-    /// </summary>
-    Error
+        /// <summary>
+        /// A shout: a report, a notification, a stock price - "no reply is
+        /// expected".
+        /// </summary>
+        Headline,
+
+        /// <summary>
+        /// The answer to a message the peer could not process. It carries no
+        /// payload but the reason.
+        /// </summary>
+        Error
+
+    }
 
 }

@@ -15,78 +15,81 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The <c>type</c> of a message, read and written.
-/// </summary>
-public static class MessageTypeExtensions
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
-    #region Parse(Value)
-
     /// <summary>
-    /// Reads the <c>type</c> attribute of a message.
+    /// The <c>type</c> of a message, read and written.
     /// </summary>
-    /// <remarks>
-    /// RFC 6121, section 5.2.2 is unusually clear at this point: if the
-    /// attribute is missing <b>or the recipient does not understand its
-    /// value</b>, the message MUST be treated as <c>normal</c>. An unknown
-    /// value is therefore not an error and must not make the message disappear
-    /// - a later extension shall simply arrive at old recipients as an
-    /// ordinary message.
-    /// </remarks>
-    public static MessageType Parse(String? Value)
+    public static class MessageTypeExtensions
+    {
 
-        => Value switch {
-               "chat"       => MessageType.Chat,
-               "groupchat"  => MessageType.GroupChat,
-               "headline"   => MessageType.Headline,
-               "error"      => MessageType.Error,
-               _            => MessageType.Normal
-           };
+        #region Parse(Value)
 
-    #endregion
+        /// <summary>
+        /// Reads the <c>type</c> attribute of a message.
+        /// </summary>
+        /// <remarks>
+        /// RFC 6121, section 5.2.2 is unusually clear at this point: if the
+        /// attribute is missing <b>or the recipient does not understand its
+        /// value</b>, the message MUST be treated as <c>normal</c>. An unknown
+        /// value is therefore not an error and must not make the message disappear
+        /// - a later extension shall simply arrive at old recipients as an
+        /// ordinary message.
+        /// </remarks>
+        public static MessageType Parse(String? Value)
 
-    #region AsAttribute(Type)
+            => Value switch {
+                   "chat"       => MessageType.Chat,
+                   "groupchat"  => MessageType.GroupChat,
+                   "headline"   => MessageType.Headline,
+                   "error"      => MessageType.Error,
+                   _            => MessageType.Normal
+               };
 
-    /// <summary>
-    /// The value for the <c>type</c> attribute, or null for
-    /// <see cref="MessageType.Normal"/> - the default value is not written.
-    /// </summary>
-    public static String? AsAttribute(this MessageType Type)
+        #endregion
 
-        => Type switch {
-               MessageType.Chat       => "chat",
-               MessageType.GroupChat  => "groupchat",
-               MessageType.Headline   => "headline",
-               MessageType.Error      => "error",
-               _                      => null
-           };
+        #region AsAttribute(Type)
 
-    #endregion
+        /// <summary>
+        /// The value for the <c>type</c> attribute, or null for
+        /// <see cref="MessageType.Normal"/> - the default value is not written.
+        /// </summary>
+        public static String? AsAttribute(this MessageType Type)
 
-    #region ExpectsAReply(Type)
+            => Type switch {
+                   MessageType.Chat       => "chat",
+                   MessageType.GroupChat  => "groupchat",
+                   MessageType.Headline   => "headline",
+                   MessageType.Error      => "error",
+                   _                      => null
+               };
 
-    /// <summary>
-    /// May a message of this kind be answered by itself - a delivery receipt
-    /// (XEP-0184) or a marker (XEP-0333)?
-    /// </summary>
-    /// <remarks>
-    /// For <see cref="MessageType.Headline"/> RFC 6121, section 5.2.2 says it
-    /// itself: "no reply is expected". A delivery receipt to a news source is
-    /// useless at best.
-    ///
-    /// For <see cref="MessageType.GroupChat"/> the reason is more tangible: the
-    /// sender is the room, not a human being. A receipt would go to the room,
-    /// and the room passes it on to everyone in it - a silent acknowledgement
-    /// would turn into a contribution in front of an audience, and that from
-    /// everyone present for every message.
-    /// </remarks>
-    public static Boolean ExpectsAReply(this MessageType Type)
+        #endregion
 
-        => Type is MessageType.Normal or MessageType.Chat;
+        #region ExpectsAReply(Type)
 
-    #endregion
+        /// <summary>
+        /// May a message of this kind be answered by itself - a delivery receipt
+        /// (XEP-0184) or a marker (XEP-0333)?
+        /// </summary>
+        /// <remarks>
+        /// For <see cref="MessageType.Headline"/> RFC 6121, section 5.2.2 says it
+        /// itself: "no reply is expected". A delivery receipt to a news source is
+        /// useless at best.
+        ///
+        /// For <see cref="MessageType.GroupChat"/> the reason is more tangible: the
+        /// sender is the room, not a human being. A receipt would go to the room,
+        /// and the room passes it on to everyone in it - a silent acknowledgement
+        /// would turn into a contribution in front of an audience, and that from
+        /// everyone present for every message.
+        /// </remarks>
+        public static Boolean ExpectsAReply(this MessageType Type)
+
+            => Type is MessageType.Normal or MessageType.Chat;
+
+        #endregion
+
+    }
 
 }

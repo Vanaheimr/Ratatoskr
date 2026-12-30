@@ -15,25 +15,28 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0060: A single item of a PubSub node.
-/// </summary>
-public sealed class PubSubItem
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public string Id { get; }
-    public string NodeId { get; }
-    public string Payload { get; }
-    public string? Publisher { get; }
-    public DateTime ReceivedAt { get; }
 
-    public PubSubItem(string id, string nodeId, string payload, string? publisher = null)
+    /// <summary>
+    /// XEP-0060: A single item of a PubSub node.
+    /// </summary>
+    public sealed class PubSubItem
     {
-        Id = id;
-        NodeId = nodeId;
-        Payload = payload;
-        Publisher = publisher;
-        ReceivedAt = DateTime.UtcNow;
+        public string Id { get; }
+        public string NodeId { get; }
+        public string Payload { get; }
+        public string? Publisher { get; }
+        public DateTime ReceivedAt { get; }
+
+        public PubSubItem(string id, string nodeId, string payload, string? publisher = null)
+        {
+            Id = id;
+            NodeId = nodeId;
+            Payload = payload;
+            Publisher = publisher;
+            ReceivedAt = DateTime.UtcNow;
+        }
     }
+
 }

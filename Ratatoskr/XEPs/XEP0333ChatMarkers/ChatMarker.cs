@@ -15,9 +15,12 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
+{
 
-/// <summary>
-/// XEP-0333: A received chat marker.
-/// </summary>
-public sealed record ChatMarker(ChatMarkerType Type, string From, string MessageId, DateTime ReceivedAt);
+    /// <summary>
+    /// XEP-0333: A received chat marker.
+    /// </summary>
+    public sealed record ChatMarker(ChatMarkerType Type, string From, string MessageId, DateTime ReceivedAt);
+
+}

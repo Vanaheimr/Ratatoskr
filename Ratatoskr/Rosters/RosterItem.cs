@@ -15,74 +15,77 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// Represents a contact in the roster
-/// </summary>
-public sealed class RosterItem
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public JID Jid { get; }
-    public string? Name { get; set; }
-    public SubscriptionState Subscription { get; set; } = SubscriptionState.None;
-    public List<string> Groups { get; } = [];
-
-    public PresenceState Presence { get; set; } = PresenceState.Offline;
-    public string? PresenceStatus { get; set; }
-    public DateTime LastSeen { get; set; }
 
     /// <summary>
-    /// A roster entry for the given address.
+    /// Represents a contact in the roster
     /// </summary>
-    /// <remarks>
-    /// There used to be a second constructor beside this one taking a
-    /// <c>String</c> and doing nothing but <c>JID.Parse</c> on it. Nothing in
-    /// the library called it - only tests did, and what they got for the
-    /// convenience was that a malformed address failed inside the constructor
-    /// rather than at the text. It went the same way as the one on
-    /// <see cref="XMPPConnection"/>: whoever has a String parses it.
-    /// </remarks>
-    public RosterItem(JID jid)
+    public sealed class RosterItem
     {
-        Jid = jid;
+        public JID Jid { get; }
+        public string? Name { get; set; }
+        public SubscriptionState Subscription { get; set; } = SubscriptionState.None;
+        public List<string> Groups { get; } = [];
+
+        public PresenceState Presence { get; set; } = PresenceState.Offline;
+        public string? PresenceStatus { get; set; }
+        public DateTime LastSeen { get; set; }
+
+        /// <summary>
+        /// A roster entry for the given address.
+        /// </summary>
+        /// <remarks>
+        /// There used to be a second constructor beside this one taking a
+        /// <c>String</c> and doing nothing but <c>JID.Parse</c> on it. Nothing in
+        /// the library called it - only tests did, and what they got for the
+        /// convenience was that a malformed address failed inside the constructor
+        /// rather than at the text. It went the same way as the one on
+        /// <see cref="XMPPConnection"/>: whoever has a String parses it.
+        /// </remarks>
+        public RosterItem(JID jid)
+        {
+            Jid = jid;
+        }
+
+        public string DisplayName => Name ?? Jid.ToString();
+
+        /// <summary>
+        /// The account, without the device.
+        /// </summary>
+        /// <remarks>
+        /// This used to cut the string at the first slash by hand, and a roster
+        /// entry never carries a resourcepart, so the cut had nothing to do. Which
+        /// is why nobody noticed that the constructor beside it prepared nothing
+        /// either: <c>ToLowerInvariant</c> over the whole address is not what
+        /// RFC 7622 asks for, and it flattens a resourcepart that is meant to keep
+        /// its spelling.
+        /// </remarks>
+        public JID BareJid => Jid.Bare;
+
+        public override string ToString()
+        {
+            var sub = Subscription switch
+            {
+                SubscriptionState.Both => "↔",
+                SubscriptionState.To => "→",
+                SubscriptionState.From => "←",
+                _ => "○"
+            };
+
+            var pres = Presence switch
+            {
+                PresenceState.Available => "●",
+                PresenceState.Away => "◐",
+                PresenceState.Dnd => "⊘",
+                PresenceState.Xa => "◑",
+                PresenceState.Chat => "◉",
+                _ => "○"
+            };
+
+            var groups = Groups.Count > 0 ? $" [{string.Join(", ", Groups)}]" : "";
+            return $"{pres} {sub} {DisplayName}{groups}";
+        }
     }
 
-    public string DisplayName => Name ?? Jid.ToString();
-
-    /// <summary>
-    /// The account, without the device.
-    /// </summary>
-    /// <remarks>
-    /// This used to cut the string at the first slash by hand, and a roster
-    /// entry never carries a resourcepart, so the cut had nothing to do. Which
-    /// is why nobody noticed that the constructor beside it prepared nothing
-    /// either: <c>ToLowerInvariant</c> over the whole address is not what
-    /// RFC 7622 asks for, and it flattens a resourcepart that is meant to keep
-    /// its spelling.
-    /// </remarks>
-    public JID BareJid => Jid.Bare;
-
-    public override string ToString()
-    {
-        var sub = Subscription switch
-        {
-            SubscriptionState.Both => "↔",
-            SubscriptionState.To => "→",
-            SubscriptionState.From => "←",
-            _ => "○"
-        };
-
-        var pres = Presence switch
-        {
-            PresenceState.Available => "●",
-            PresenceState.Away => "◐",
-            PresenceState.Dnd => "⊘",
-            PresenceState.Xa => "◑",
-            PresenceState.Chat => "◉",
-            _ => "○"
-        };
-
-        var groups = Groups.Count > 0 ? $" [{string.Join(", ", Groups)}]" : "";
-        return $"{pres} {sub} {DisplayName}{groups}";
-    }
 }

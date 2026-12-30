@@ -15,29 +15,32 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// AuthenticationException for SASL failures
-/// </summary>
-/// <remarks>
-/// Name clash: This type hides <c>System.Security.Authentication.AuthenticationException</c>
-/// from the BCL as soon as someone imports both namespaces.
-/// </remarks>
-public class AuthenticationException : Exception
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// Whether the server refused the login only for now: it said
-    /// <c>temporary-auth-failure</c>, which is no verdict on the password.
+    /// AuthenticationException for SASL failures
     /// </summary>
     /// <remarks>
-    /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity to
-    /// try again later". This is what a server says whose user database is not
-    /// back yet, and it is therefore tried again like a connection that failed.
+    /// Name clash: This type hides <c>System.Security.Authentication.AuthenticationException</c>
+    /// from the BCL as soon as someone imports both namespaces.
     /// </remarks>
-    public bool IsTemporary { get; init; }
+    public class AuthenticationException : Exception
+    {
 
-    public AuthenticationException(string message) : base(message) { }
-    public AuthenticationException(string message, Exception inner) : base(message, inner) { }
+        /// <summary>
+        /// Whether the server refused the login only for now: it said
+        /// <c>temporary-auth-failure</c>, which is no verdict on the password.
+        /// </summary>
+        /// <remarks>
+        /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity to
+        /// try again later". This is what a server says whose user database is not
+        /// back yet, and it is therefore tried again like a connection that failed.
+        /// </remarks>
+        public bool IsTemporary { get; init; }
+
+        public AuthenticationException(string message) : base(message) { }
+        public AuthenticationException(string message, Exception inner) : base(message, inner) { }
+    }
+
 }

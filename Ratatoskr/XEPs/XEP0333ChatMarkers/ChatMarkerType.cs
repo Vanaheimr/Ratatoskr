@@ -15,14 +15,17 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0333: The kind of a chat marker.
-/// </summary>
-public enum ChatMarkerType
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    Received,     // message received
-    Displayed,    // message displayed/read
-    Acknowledged  // message acknowledged
+
+    /// <summary>
+    /// XEP-0333: The kind of a chat marker.
+    /// </summary>
+    public enum ChatMarkerType
+    {
+        Received,     // message received
+        Displayed,    // message displayed/read
+        Acknowledged  // message acknowledged
+    }
+
 }

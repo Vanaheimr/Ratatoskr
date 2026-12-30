@@ -15,27 +15,30 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The peer did not keep to the protocol while the connection was being
-/// established, or refused a step.
-/// </summary>
-/// <remarks>
-/// Deliberately not <see cref="AuthenticationException"/>: that one prevents
-/// every reconnect, because a wrong password is just as wrong on the next
-/// attempt. A refused resource binding, by contrast, can be due to an occupied
-/// resource and may work on the next attempt.
-/// </remarks>
-public class XMPPProtocolException : Exception
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
-    public XMPPProtocolException(string message)
-        : base(message)
-    { }
+    /// <summary>
+    /// The peer did not keep to the protocol while the connection was being
+    /// established, or refused a step.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately not <see cref="AuthenticationException"/>: that one prevents
+    /// every reconnect, because a wrong password is just as wrong on the next
+    /// attempt. A refused resource binding, by contrast, can be due to an occupied
+    /// resource and may work on the next attempt.
+    /// </remarks>
+    public class XMPPProtocolException : Exception
+    {
 
-    public XMPPProtocolException(string message, Exception inner)
-        : base(message, inner)
-    { }
+        public XMPPProtocolException(string message)
+            : base(message)
+        { }
+
+        public XMPPProtocolException(string message, Exception inner)
+            : base(message, inner)
+        { }
+
+    }
 
 }

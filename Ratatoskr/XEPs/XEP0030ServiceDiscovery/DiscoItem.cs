@@ -15,12 +15,15 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0030: An item returned by disco#items.
-/// </summary>
-public sealed record DiscoItem(string Jid, string? Node = null, string? Name = null)
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public override string ToString() => Name != null ? $"{Jid} ({Name})" : Jid;
+
+    /// <summary>
+    /// XEP-0030: An item returned by disco#items.
+    /// </summary>
+    public sealed record DiscoItem(string Jid, string? Node = null, string? Name = null)
+    {
+        public override string ToString() => Name != null ? $"{Jid} ({Name})" : Jid;
+    }
+
 }

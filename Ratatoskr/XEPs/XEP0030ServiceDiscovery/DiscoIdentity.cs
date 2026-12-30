@@ -15,24 +15,27 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0030: The identity of an entity (category/type/name).
-/// </summary>
-/// <param name="Language">
-/// The <c>xml:lang</c> of the identity. An entity may carry the same name in
-/// several languages; in the verification string the language stands between
-/// type and name (XEP-0115, section 5.1), and without it such an answer yields
-/// a different hash than at its originator.
-///
-/// Stands deliberately behind <c>Name</c> instead of at the place where it
-/// belongs in the hash: that way every existing call stays valid.
-/// </param>
-public sealed record DiscoIdentity(string   Category,
-                                   string   Type,
-                                   string?  Name       = null,
-                                   string?  Language   = null)
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    public override string ToString() => Name != null ? $"{Category}/{Type} ({Name})" : $"{Category}/{Type}";
+
+    /// <summary>
+    /// XEP-0030: The identity of an entity (category/type/name).
+    /// </summary>
+    /// <param name="Language">
+    /// The <c>xml:lang</c> of the identity. An entity may carry the same name in
+    /// several languages; in the verification string the language stands between
+    /// type and name (XEP-0115, section 5.1), and without it such an answer yields
+    /// a different hash than at its originator.
+    ///
+    /// Stands deliberately behind <c>Name</c> instead of at the place where it
+    /// belongs in the hash: that way every existing call stays valid.
+    /// </param>
+    public sealed record DiscoIdentity(string   Category,
+                                       string   Type,
+                                       string?  Name       = null,
+                                       string?  Language   = null)
+    {
+        public override string ToString() => Name != null ? $"{Category}/{Type} ({Name})" : $"{Category}/{Type}";
+    }
+
 }

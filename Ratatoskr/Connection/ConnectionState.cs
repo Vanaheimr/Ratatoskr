@@ -15,15 +15,18 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The state of the XMPP connection.
-/// </summary>
-public enum ConnectionState
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    Disconnected,
-    Connecting,
-    Connected,
-    Reconnecting
+
+    /// <summary>
+    /// The state of the XMPP connection.
+    /// </summary>
+    public enum ConnectionState
+    {
+        Disconnected,
+        Connecting,
+        Connected,
+        Reconnecting
+    }
+
 }

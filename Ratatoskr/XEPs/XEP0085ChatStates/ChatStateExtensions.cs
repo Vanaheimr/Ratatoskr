@@ -21,56 +21,59 @@ using System.Xml.Linq;
 
 #endregion
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0085: Serialisation and parsing of chat states.
-/// </summary>
-public static class ChatStateExtensions
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// The namespace of XEP-0085.
+    /// XEP-0085: Serialisation and parsing of chat states.
     /// </summary>
-    public const string Namespace = "http://jabber.org/protocol/chatstates";
-
-    public static string ToXml(this ChatState state) => state switch
-    {
-        ChatState.Active    => $"<active xmlns='{Namespace}'/>",
-        ChatState.Composing => $"<composing xmlns='{Namespace}'/>",
-        ChatState.Paused    => $"<paused xmlns='{Namespace}'/>",
-        ChatState.Inactive  => $"<inactive xmlns='{Namespace}'/>",
-        ChatState.Gone      => $"<gone xmlns='{Namespace}'/>",
-        _ => ""
-    };
-
-    /// <summary>
-    /// Reads the chat state out of a message.
-    ///
-    /// What is sought are only the direct child elements and only those in the
-    /// namespace of XEP-0085. The earlier check <c>Contains("&lt;composing")</c>
-    /// did neither: it reported every element of the same name from any
-    /// extension as a chat state, and the state of a message forwarded per
-    /// XEP-0297 took effect outwardly.
-    /// </summary>
-    public static ChatState? ParseChatState(XElement message)
+    public static class ChatStateExtensions
     {
 
-        foreach (var child in message.Elements().Where(e => e.Name.NamespaceName == Namespace))
+        /// <summary>
+        /// The namespace of XEP-0085.
+        /// </summary>
+        public const string Namespace = "http://jabber.org/protocol/chatstates";
+
+        public static string ToXml(this ChatState state) => state switch
+        {
+            ChatState.Active    => $"<active xmlns='{Namespace}'/>",
+            ChatState.Composing => $"<composing xmlns='{Namespace}'/>",
+            ChatState.Paused    => $"<paused xmlns='{Namespace}'/>",
+            ChatState.Inactive  => $"<inactive xmlns='{Namespace}'/>",
+            ChatState.Gone      => $"<gone xmlns='{Namespace}'/>",
+            _ => ""
+        };
+
+        /// <summary>
+        /// Reads the chat state out of a message.
+        ///
+        /// What is sought are only the direct child elements and only those in the
+        /// namespace of XEP-0085. The earlier check <c>Contains("&lt;composing")</c>
+        /// did neither: it reported every element of the same name from any
+        /// extension as a chat state, and the state of a message forwarded per
+        /// XEP-0297 took effect outwardly.
+        /// </summary>
+        public static ChatState? ParseChatState(XElement message)
         {
 
-            switch (child.Name.LocalName)
+            foreach (var child in message.Elements().Where(e => e.Name.NamespaceName == Namespace))
             {
-                case "active":     return ChatState.Active;
-                case "composing":  return ChatState.Composing;
-                case "paused":     return ChatState.Paused;
-                case "inactive":   return ChatState.Inactive;
-                case "gone":       return ChatState.Gone;
+
+                switch (child.Name.LocalName)
+                {
+                    case "active":     return ChatState.Active;
+                    case "composing":  return ChatState.Composing;
+                    case "paused":     return ChatState.Paused;
+                    case "inactive":   return ChatState.Inactive;
+                    case "gone":       return ChatState.Gone;
+                }
+
             }
 
-        }
+            return null;
 
-        return null;
+        }
 
     }
 

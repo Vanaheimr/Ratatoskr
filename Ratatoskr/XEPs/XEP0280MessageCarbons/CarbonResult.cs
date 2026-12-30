@@ -15,15 +15,18 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// XEP-0280: The result of processing a carbon.
-/// </summary>
-public enum CarbonResult
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    Success,
-    SpoofingDetected,
-    ParseError,
-    NotACarbon
+
+    /// <summary>
+    /// XEP-0280: The result of processing a carbon.
+    /// </summary>
+    public enum CarbonResult
+    {
+        Success,
+        SpoofingDetected,
+        ParseError,
+        NotACarbon
+    }
+
 }

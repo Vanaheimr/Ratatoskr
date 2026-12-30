@@ -15,29 +15,32 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The string is not a JID per RFC 7622.
-/// </summary>
-/// <remarks>
-/// On the wire this corresponds to a <c>&lt;jid-malformed/&gt;</c> (RFC 6120,
-/// section 8.3.3.8).
-/// </remarks>
-public class JidFormatException : Exception
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// The string that was objected to.
+    /// The string is not a JID per RFC 7622.
     /// </summary>
-    public String Jid { get; }
-
-    public JidFormatException(String jid, String message)
-
-        : base(message)
-
+    /// <remarks>
+    /// On the wire this corresponds to a <c>&lt;jid-malformed/&gt;</c> (RFC 6120,
+    /// section 8.3.3.8).
+    /// </remarks>
+    public class JidFormatException : Exception
     {
-        Jid = jid;
+
+        /// <summary>
+        /// The string that was objected to.
+        /// </summary>
+        public String Jid { get; }
+
+        public JidFormatException(String jid, String message)
+
+            : base(message)
+
+        {
+            Jid = jid;
+        }
+
     }
 
 }

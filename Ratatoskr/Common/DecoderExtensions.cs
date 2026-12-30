@@ -17,38 +17,41 @@
 
 using System.Text;
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// Text that arrives in pieces.
-/// </summary>
-internal static class DecoderExtensions
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// Decodes one piece of what is read from a connection.
+    /// Text that arrives in pieces.
     /// </summary>
-    /// <remarks>
-    /// Through a decoder that lives as long as the text does, and not piece by
-    /// piece: a read ends wherever the buffer is full, and that may be in the
-    /// middle of a character. Decoded on their own, both halves of it are
-    /// invalid and become two replacement characters - in the text of a
-    /// message, silently, and only where it is longer than the buffer.
-    ///
-    /// Here and not at the readers, because there are six of them and the
-    /// mistake was in every one.
-    /// </remarks>
-    /// <param name="decoder">The decoder of this text: of one frame where the
-    /// transport has frames, of the whole stream where it has none.</param>
-    /// <param name="buffer">What was read into.</param>
-    /// <param name="count">How much of it was read.</param>
-    /// <param name="last">Whether the text ends here.</param>
-    public static string Decode(this Decoder decoder, byte[] buffer, int count, bool last = false)
+    internal static class DecoderExtensions
     {
 
-        var chars = new char[decoder.GetCharCount(buffer, 0, count, last)];
+        /// <summary>
+        /// Decodes one piece of what is read from a connection.
+        /// </summary>
+        /// <remarks>
+        /// Through a decoder that lives as long as the text does, and not piece by
+        /// piece: a read ends wherever the buffer is full, and that may be in the
+        /// middle of a character. Decoded on their own, both halves of it are
+        /// invalid and become two replacement characters - in the text of a
+        /// message, silently, and only where it is longer than the buffer.
+        ///
+        /// Here and not at the readers, because there are six of them and the
+        /// mistake was in every one.
+        /// </remarks>
+        /// <param name="decoder">The decoder of this text: of one frame where the
+        /// transport has frames, of the whole stream where it has none.</param>
+        /// <param name="buffer">What was read into.</param>
+        /// <param name="count">How much of it was read.</param>
+        /// <param name="last">Whether the text ends here.</param>
+        public static string Decode(this Decoder decoder, byte[] buffer, int count, bool last = false)
+        {
 
-        return new string(chars, 0, decoder.GetChars(buffer, 0, count, chars, 0, last));
+            var chars = new char[decoder.GetCharCount(buffer, 0, count, last)];
+
+            return new string(chars, 0, decoder.GetChars(buffer, 0, count, chars, 0, last));
+
+        }
 
     }
 

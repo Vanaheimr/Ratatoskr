@@ -15,17 +15,20 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The presence state of a contact (RFC 6121, section 4.7.2.1 &lt;show/&gt;).
-/// </summary>
-public enum PresenceState
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    Offline,
-    Available,
-    Away,
-    Chat,
-    Dnd,
-    Xa
+
+    /// <summary>
+    /// The presence state of a contact (RFC 6121, section 4.7.2.1 &lt;show/&gt;).
+    /// </summary>
+    public enum PresenceState
+    {
+        Offline,
+        Available,
+        Away,
+        Chat,
+        Dnd,
+        Xa
+    }
+
 }

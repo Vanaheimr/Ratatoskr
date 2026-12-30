@@ -15,14 +15,17 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
+{
 
-/// <summary>
-/// XEP-0184: A sent message whose delivery receipt is still outstanding.
-/// </summary>
-/// <remarks>
-/// Was previously a private nested record in <see cref="ReceiptTracker"/> and
-/// was lifted to top level for "one type per file" (internal, since it is an
-/// implementation detail of the tracker).
-/// </remarks>
-internal sealed record PendingReceipt(string MessageId, JID ExpectedFrom, DateTime SentAt);
+    /// <summary>
+    /// XEP-0184: A sent message whose delivery receipt is still outstanding.
+    /// </summary>
+    /// <remarks>
+    /// Was previously a private nested record in <see cref="ReceiptTracker"/> and
+    /// was lifted to top level for "one type per file" (internal, since it is an
+    /// implementation detail of the tracker).
+    /// </remarks>
+    internal sealed record PendingReceipt(string MessageId, JID ExpectedFrom, DateTime SentAt);
+
+}

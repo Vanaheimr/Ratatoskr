@@ -15,19 +15,22 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The supported SCRAM variants (RFC 5802 / RFC 7677).
-/// </summary>
-/// <remarks>
-/// Previously declared as the nested enum <c>SCRAMAuthenticator.SCRAMMechanism</c>
-/// and lifted to top level for "one type per file".
-/// The channel binding variants (SCRAM-SHA-1-PLUS / SCRAM-SHA-256-PLUS)
-/// are not implemented.
-/// </remarks>
-public enum SCRAMMechanism
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
-    ScramSha1,
-    ScramSha256
+
+    /// <summary>
+    /// The supported SCRAM variants (RFC 5802 / RFC 7677).
+    /// </summary>
+    /// <remarks>
+    /// Previously declared as the nested enum <c>SCRAMAuthenticator.SCRAMMechanism</c>
+    /// and lifted to top level for "one type per file".
+    /// The channel binding variants (SCRAM-SHA-1-PLUS / SCRAM-SHA-256-PLUS)
+    /// are not implemented.
+    /// </remarks>
+    public enum SCRAMMechanism
+    {
+        ScramSha1,
+        ScramSha256
+    }
+
 }

@@ -15,49 +15,52 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// The names of the roles on the wire (XEP-0060, section 12.16).
-/// </summary>
-public static class PubSubAffiliations
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// The role as it is called in the protocol.
+    /// The names of the roles on the wire (XEP-0060, section 12.16).
     /// </summary>
-    public static String NameOf(PubSubAffiliation affiliation)
-        => affiliation switch {
-               PubSubAffiliation.Owner      => "owner",
-               PubSubAffiliation.Publisher  => "publisher",
-               PubSubAffiliation.Member     => "member",
-               PubSubAffiliation.Outcast    => "outcast",
-               _                            => "none"
-           };
-
-    /// <summary>
-    /// Reads a role.
-    /// </summary>
-    /// <returns>
-    /// false for everything this service does not know - including
-    /// <c>publish-only</c>. <b>To read an unknown role as "none" would be
-    /// especially expensive here:</b> whoever wants to shut somebody out and
-    /// mistypes would otherwise get a <c>result</c> and take the exclusion for
-    /// carried out.
-    /// </returns>
-    public static Boolean TryRead(String? name, out PubSubAffiliation affiliation)
+    public static class PubSubAffiliations
     {
 
-        switch (name)
+        /// <summary>
+        /// The role as it is called in the protocol.
+        /// </summary>
+        public static String NameOf(PubSubAffiliation affiliation)
+            => affiliation switch {
+                   PubSubAffiliation.Owner      => "owner",
+                   PubSubAffiliation.Publisher  => "publisher",
+                   PubSubAffiliation.Member     => "member",
+                   PubSubAffiliation.Outcast    => "outcast",
+                   _                            => "none"
+               };
+
+        /// <summary>
+        /// Reads a role.
+        /// </summary>
+        /// <returns>
+        /// false for everything this service does not know - including
+        /// <c>publish-only</c>. <b>To read an unknown role as "none" would be
+        /// especially expensive here:</b> whoever wants to shut somebody out and
+        /// mistypes would otherwise get a <c>result</c> and take the exclusion for
+        /// carried out.
+        /// </returns>
+        public static Boolean TryRead(String? name, out PubSubAffiliation affiliation)
         {
 
-            case "owner":      affiliation = PubSubAffiliation.Owner;      return true;
-            case "publisher":  affiliation = PubSubAffiliation.Publisher;  return true;
-            case "member":     affiliation = PubSubAffiliation.Member;     return true;
-            case "outcast":    affiliation = PubSubAffiliation.Outcast;    return true;
-            case "none":       affiliation = PubSubAffiliation.None;       return true;
+            switch (name)
+            {
 
-            default:           affiliation = PubSubAffiliation.None;       return false;
+                case "owner":      affiliation = PubSubAffiliation.Owner;      return true;
+                case "publisher":  affiliation = PubSubAffiliation.Publisher;  return true;
+                case "member":     affiliation = PubSubAffiliation.Member;     return true;
+                case "outcast":    affiliation = PubSubAffiliation.Outcast;    return true;
+                case "none":       affiliation = PubSubAffiliation.None;       return true;
+
+                default:           affiliation = PubSubAffiliation.None;       return false;
+
+            }
 
         }
 

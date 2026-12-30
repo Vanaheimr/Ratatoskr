@@ -15,37 +15,40 @@
  * limitations under the License.
  */
 
-namespace org.GraphDefined.Vanaheimr.Ratatoskr;
-
-/// <summary>
-/// RFC 6120, section 8.3.2: the error type tells the sender how to react.
-/// </summary>
-public enum StanzaErrorType
+namespace org.GraphDefined.Vanaheimr.Ratatoskr
 {
 
     /// <summary>
-    /// Retry after authentication has taken place.
+    /// RFC 6120, section 8.3.2: the error type tells the sender how to react.
     /// </summary>
-    Auth,
+    public enum StanzaErrorType
+    {
 
-    /// <summary>
-    /// Final - do not repeat the same request.
-    /// </summary>
-    Cancel,
+        /// <summary>
+        /// Retry after authentication has taken place.
+        /// </summary>
+        Auth,
 
-    /// <summary>
-    /// A warning only; processing may continue.
-    /// </summary>
-    Continue,
+        /// <summary>
+        /// Final - do not repeat the same request.
+        /// </summary>
+        Cancel,
 
-    /// <summary>
-    /// Retry after the data has been corrected.
-    /// </summary>
-    Modify,
+        /// <summary>
+        /// A warning only; processing may continue.
+        /// </summary>
+        Continue,
 
-    /// <summary>
-    /// Retry unchanged, but later.
-    /// </summary>
-    Wait
+        /// <summary>
+        /// Retry after the data has been corrected.
+        /// </summary>
+        Modify,
+
+        /// <summary>
+        /// Retry unchanged, but later.
+        /// </summary>
+        Wait
+
+    }
 
 }
