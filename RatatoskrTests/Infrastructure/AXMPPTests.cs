@@ -61,13 +61,20 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             _guard.Reset();
 
-            Server = new XMPPServer();
+            Server = CreateServer();
 
             _guard.Watch(Server);
 
             Server.Start();
 
         }
+
+        /// <summary>
+        /// The server of every test of a fixture, not started yet - for a fixture
+        /// that needs something switched on before that.
+        /// </summary>
+        protected virtual XMPPServer CreateServer()
+            => new();
 
         [TearDown]
         public async Task StopServer()

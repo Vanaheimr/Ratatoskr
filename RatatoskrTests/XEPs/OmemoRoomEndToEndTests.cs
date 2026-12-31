@@ -57,6 +57,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #region Helper functions
 
+        /// <summary>
+        /// With somewhere to put a file.
+        /// </summary>
+        protected override XMPPServer CreateServer()
+            => new() { OfferFileUploads = true };
+
         private async Task<XMPPSession> SessionOfAsync(XMPPClient client)
         {
 
@@ -576,6 +582,56 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region AFileInARoom_IsReadOnlyByThePeopleInIt()
+
+        /// <summary>
+        /// XEP-0454 in a room: the address of the file, and the key on it, stand
+        /// in an encrypted line.
+        /// </summary>
+        [Test]
+        public async Task AFileInARoom_IsReadOnlyByThePeopleInIt()
+        {
+
+            var (alice, aliceSession, bob, bobSession) = await TwoInARoomAsync();
+
+            var received = new TaskCompletionSource<XMPPMessage>();
+            bob.OnEncryptedMessage += (timestamp, sender, message, _, ct) => { received.TrySetResult(message); return Task.CompletedTask; };
+
+            Byte[] secret = [1, 2, 3, 4];
+
+            using var stream = new MemoryStream(secret);
+
+            var sent = await alice.SendOmemoRoomFileAsync(RoomJid, stream, "plan.pdf");
+
+            Assert.That(sent.Sent, Is.True, $"Nothing was sent: {sent.Message?.Refusal ?? sent.Upload.Refusal?.ToString()}");
+
+            await bobSession.SendAsync(Reflected(await EncryptedStanzaInAsync(aliceSession, sent.MessageId!), "alice", bob.FullJid));
+
+            var message = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.That(message.FileUrl, Is.Not.Null, "The file arrived as a line of text, key and all.");
+            Assert.That(message.Type,    Is.EqualTo(MessageType.GroupChat));
+
+            Assert.That(await bob.DownloadEncryptedFileAsync(message.FileUrl!), Is.EqualTo(secret));
+
+            var messages = Server.Sessions.SelectMany(s => s.Received.Concat(s.Sent))
+                                          .Where     (f => f.StartsWith("<message", StringComparison.Ordinal))
+                                          .ToList();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(messages, Has.None.Contains(message.FileUrl!.Fragment.TrimStart('#')),
+                            "The key stands in a stanza the room has seen.");
+                Assert.That(messages, Has.None.Contains("aesgcm"));
+            });
+
+            Assert.That((await alice.CorrectLastAsync("never mind", RoomJid))?.Encrypted, Is.True,
+                        "A correction after it would go out in the clear.");
+
+        }
+
+        #endregion
+
         #region ARoomWhereNobodyCanRead_GetsNothing()
 
         /// <summary>
@@ -697,6 +753,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             Assert.That(alice.CannotEncryptInRoom(RoomJid), Is.EqualTo(sent.Refusal),
                         "The question asked beforehand and the refusal afterwards disagree, so a " +
                         "client cannot draw its lock from the one and trust the other.");
+
+            // And a file does not even go up.
+            using var stream = new MemoryStream(new Byte[4]);
+
+            var file = await alice.SendOmemoRoomFileAsync(RoomJid, stream, "plan.pdf");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(file.Sent,                 Is.False);
+                Assert.That(file.Message?.Refusal,     Is.EqualTo(sent.Refusal));
+                Assert.That(Server.Upload!.SlotCount,  Is.Zero, "The file went up before the room was asked.");
+            });
 
         }
 

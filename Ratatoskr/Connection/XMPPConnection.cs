@@ -5514,6 +5514,34 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
         }
 
+        /// <summary>
+        /// XEP-0384 with XEP-0066: says where a file is, and says it encrypted.
+        /// </summary>
+        /// <param name="to">Who is told.</param>
+        /// <param name="url">The address - for an encrypted file the <c>aesgcm://</c> one, key and all.</param>
+        /// <remarks>
+        /// <b>What <see cref="SendFileMessageAsync"/> says in the clear</b>, and
+        /// for an <c>aesgcm://</c> address that is the difference between a file
+        /// the storage cannot read and one nobody on the way can: the key travels
+        /// on the address, so whoever carries the message carries the key. This is
+        /// what XEP-0454 is written for.
+        ///
+        /// Body and <c>&lt;x/&gt;</c> both go inside the envelope. Beside the
+        /// &lt;encrypted/&gt; the second would hand out what the first conceals.
+        ///
+        /// No receipt and no marker, as for the plain one.
+        /// </remarks>
+        public Task<OmemoSent> SendEncryptedFileMessageAsync(JID                to,
+                                                             Uri                url,
+                                                             CancellationToken  ct = default)
+
+            => SendEncryptedContentAsync(to,
+                                         url.AbsoluteUri,
+                                         [OutOfBandData.Xml(url)],
+                                         ct,
+                                         requestReceipt:  false,
+                                         markable:        false);
+
         private async Task<OmemoSent> SendEncryptedContentAsync(JID                     to,
                                                                 string                  body,
                                                                 IReadOnlyList<XElement> extras,
@@ -5704,6 +5732,24 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             return SendEncryptedRoomContentAsync(room, MessageRetraction.FallbackBody, extras, ct);
 
         }
+
+        /// <summary>
+        /// XEP-0384 with XEP-0066 in a room: says where a file is, and says it
+        /// encrypted.
+        /// </summary>
+        /// <param name="room">The room.</param>
+        /// <param name="url">The address - for an encrypted file the <c>aesgcm://</c> one, key and all.</param>
+        /// <remarks>
+        /// Inside the envelope for the reason <see cref="SendEncryptedFileMessageAsync"/>
+        /// gives, and under the conditions <see cref="SendEncryptedRoomMessageAsync"/>
+        /// names. In a room it counts twice: what the room archives is shown to
+        /// whoever joins later, and with it would be the key.
+        /// </remarks>
+        public Task<OmemoRoomSent> SendEncryptedRoomFileMessageAsync(JID                room,
+                                                                     Uri                url,
+                                                                     CancellationToken  ct = default)
+
+            => SendEncryptedRoomContentAsync(room, url.AbsoluteUri, [OutOfBandData.Xml(url)], ct);
 
         private async Task<OmemoRoomSent> SendEncryptedRoomContentAsync(JID                     room,
                                                                         string                  body,
@@ -5927,7 +5973,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// envelope and nowhere else</b>: whether it answers something and which
         /// part of it is only the quotation (XEP-0461, XEP-0428), whether it
         /// replaces an earlier one (XEP-0308), whether it takes one back
-        /// (XEP-0424). XEP-0420 puts the elements that belong to the content into
+        /// (XEP-0424), whether it is about a file (XEP-0066, XEP-0454). XEP-0420 puts the elements that belong to the content into
         /// the content, and these are exactly that. The stanza around the envelope
         /// is anybody's to rewrite on the way: a &lt;replace/&gt; out there could
         /// put the words of one authenticated message in the place of another, a
@@ -5971,7 +6017,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                    RepliesTo:   MessageReply.RepliesTo(envelope),
                                    QuoteRange:  MessageReply.QuoteRangeIn(envelope, body),
                                    StanzaId:    StableIds.StanzaId(element, from),
-                                   RetractsId:  MessageRetraction.RetractedId(envelope)) {
+                                   RetractsId:  MessageRetraction.RetractedId(envelope),
+                                   FileUrl:     OutOfBandData.UrlIn(envelope, body) ?? AesGcmUrl.InBody(body)) {
 
                        Decrypted = true
 

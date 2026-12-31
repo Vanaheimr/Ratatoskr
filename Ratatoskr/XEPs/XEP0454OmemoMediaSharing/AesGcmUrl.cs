@@ -95,6 +95,36 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
         #endregion
 
+        #region InBody(Body)
+
+        /// <summary>
+        /// The address a message consists of, when that is one of ours - or null.
+        /// </summary>
+        /// <param name="Body">The body of a <b>decrypted</b> message.</param>
+        /// <remarks>
+        /// XEP-0454 puts the address into the body and nothing beside it, so
+        /// there is no <c>&lt;x/&gt;</c> to go by (see <see cref="OutOfBandData"/>).
+        /// It needs none: the scheme says what this is, and nothing else uses it.
+        ///
+        /// The whole body or nothing. An address in the middle of a sentence is
+        /// somebody talking about a file, not sending one.
+        /// </remarks>
+        public static Uri? InBody(String? Body)
+        {
+
+            var text = Body?.Trim();
+
+            return text is not null &&
+                   text.StartsWith(Scheme + "://", StringComparison.OrdinalIgnoreCase) &&
+                   !text.Any(Char.IsWhiteSpace) &&
+                   Uri.TryCreate(text, UriKind.Absolute, out var url)
+                       ? url
+                       : null;
+
+        }
+
+        #endregion
+
         #region TryParse(URL, out Key, out Nonce, out Problem)
 
         /// <summary>

@@ -1277,6 +1277,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// and if that message went in the clear, so did the key. Worth saying
         /// plainly, because <c>aesgcm://</c> in a body looks like more than it is:
         /// what it buys is that the host holding the bytes is not among the readers.
+        ///
+        /// <b>And this message does go in the clear</b>, so the servers that carry
+        /// it can read the file. <see cref="SendOmemoFileAsync"/> and
+        /// <see cref="SendOmemoRoomFileAsync"/> put the address into an encrypted
+        /// one.
         /// </remarks>
         public async Task<FileSent> SendEncryptedFileAsync(JID                to,
                                                            Stream             content,
@@ -1300,6 +1305,105 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 _lastSentTo[LastSentKey(to)] = new (messageId, Encrypted: false);
 
             return new FileSent(encrypted.Upload with { Url = encrypted.Url }, messageId);
+
+        }
+
+        /// <summary>
+        /// XEP-0454 under XEP-0384: sends a file that only the recipient can read -
+        /// encrypted, and its address with the key in an encrypted message.
+        /// </summary>
+        /// <param name="to">Who it goes to.</param>
+        /// <param name="content">The file, in the clear.</param>
+        /// <param name="filename">What it is called here. It does not travel.</param>
+        /// <param name="ct">A cancellation token.</param>
+        /// <remarks>
+        /// <b>It never falls back to the clear.</b> When no device of the recipient
+        /// can be given a key, <see cref="OmemoFileSent.Message"/> says so and
+        /// nobody is told where the file is. It is up by then, because the message
+        /// needs the address first - as bytes nobody has the key to.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// When OMEMO is not switched on. Before anything is uploaded.
+        /// </exception>
+        public async Task<OmemoFileSent> SendOmemoFileAsync(JID                to,
+                                                            Stream             content,
+                                                            String             filename,
+                                                            CancellationToken  ct = default)
+        {
+
+            var upload = await UploadForOmemoAsync(content, filename, ct);
+
+            if (upload.Url is null)
+                return new OmemoFileSent(upload.Upload, null);
+
+            var sent = await _connection.SendEncryptedFileMessageAsync(to, upload.Url, ct);
+
+            if (sent.MessageId is not null)
+            {
+                lock (_lastSentToLock)
+                    _lastSentTo[LastSentKey(to)] = new (sent.MessageId, Encrypted: true);
+            }
+
+            return new OmemoFileSent(upload.Upload with { Url = upload.Url }, sent);
+
+        }
+
+        /// <summary>
+        /// XEP-0454 under XEP-0384 in a room: sends a file that only the people in
+        /// it can read.
+        /// </summary>
+        /// <param name="room">The room.</param>
+        /// <param name="content">The file, in the clear.</param>
+        /// <param name="filename">What it is called here. It does not travel.</param>
+        /// <param name="ct">A cancellation token.</param>
+        /// <remarks>
+        /// Under the conditions <see cref="SendEncryptedRoomMessageAsync"/> names,
+        /// and never in the clear instead. A room that cannot carry it is asked
+        /// before the upload, so a refusal leaves no file behind.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// When OMEMO is not switched on. Before anything is uploaded.
+        /// </exception>
+        public async Task<OmemoRoomFileSent> SendOmemoRoomFileAsync(JID                room,
+                                                                    Stream             content,
+                                                                    String             filename,
+                                                                    CancellationToken  ct = default)
+        {
+
+            if (OmemoEnabled && CannotEncryptInRoom(room) is String why)
+                return new OmemoRoomFileSent(new UploadOutcome(null),
+                                             new OmemoRoomSent(null, [], [], why));
+
+            var upload = await UploadForOmemoAsync(content, filename, ct);
+
+            if (upload.Url is null)
+                return new OmemoRoomFileSent(upload.Upload, null);
+
+            var sent = await _connection.SendEncryptedRoomFileMessageAsync(room, upload.Url, ct);
+
+            RecordEncryptedRoomLine(room, sent);
+
+            return new OmemoRoomFileSent(upload.Upload with { Url = upload.Url }, sent);
+
+        }
+
+        /// <summary>
+        /// Encrypts a file and puts it up - and does neither when its address
+        /// could not be sent encrypted afterwards.
+        /// </summary>
+        private Task<EncryptedUpload> UploadForOmemoAsync(Stream             content,
+                                                          String             filename,
+                                                          CancellationToken  ct)
+        {
+
+            if (!OmemoEnabled)
+                throw new InvalidOperationException(
+                          "OMEMO is not switched on. This file will not be sent with its key in the " +
+                          "clear - that would be the worst of all mistakes, and a silent one.");
+
+            return _connection.Upload is null
+                       ? Task.FromResult(new EncryptedUpload(null, new UploadOutcome(null)))
+                       : _connection.Upload.UploadEncryptedAsync(content, filename, CancellationToken: ct);
 
         }
 

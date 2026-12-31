@@ -660,6 +660,150 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region 10. A file nobody on the way can read
+
+        private async Task<XMPPClient> BobAsync()
+        {
+
+            server.AddAccount("bob");
+
+            var bob = new XMPPClient(new XMPPConnection(
+                                         JID.Parse($"bob@{server.Domain}"),
+                                         "pw",
+                                         server.Uri
+                                     ) {
+                                         KeepaliveEnabled            = false,
+                                         MaxReconnectAttempts        = 0,
+                                         ServerCertificateValidator  = server.IsOwnCertificate
+                                     });
+
+            await bob.ConnectAsync();
+
+            return bob;
+
+        }
+
+        /// <summary>
+        /// Every message the server has seen, coming or going.
+        /// </summary>
+        private String[] MessagesSeen()
+            => [.. server.Sessions.SelectMany(session => session.Received.Concat(session.Sent)).
+                                   Where     (frame   => frame.StartsWith("<message", StringComparison.Ordinal))];
+
+        /// <summary>
+        /// XEP-0454 under XEP-0384: the address travels in an encrypted message,
+        /// and with it the key.
+        /// </summary>
+        /// <remarks>
+        /// <b>What the round above leaves open.</b> There the storage cannot read
+        /// the file and the server carrying the message can - and here, as in most
+        /// places, the two are the same machine.
+        /// </remarks>
+        [Test]
+        public async Task AFileOnlyTheRecipientCanRead()
+        {
+
+            var alice = await ConnectAsync();
+
+            await using var bob = await BobAsync();
+
+            Assert.That(await alice.EnableOmemoAsync(), Is.True);
+            Assert.That(await bob.  EnableOmemoAsync(), Is.True);
+
+            var heard = new TaskCompletionSource<XMPPMessage>();
+            bob.OnEncryptedMessage += (t, s, m, o, ct) => { heard.TrySetResult(m); return Task.CompletedTask; };
+
+            var secret = Encoding.UTF8.GetBytes("Nicht für den Server: äöüß 🎺");
+
+            using var stream = new MemoryStream(secret);
+
+            var sent = await alice.SendOmemoFileAsync(bob.BareJid, stream, "passport.png");
+
+            Assert.That(sent.Sent, Is.True,
+                        $"Nothing was sent: {sent.Upload.Refusal}, HTTP {sent.Upload.HttpStatus}");
+
+            var message = await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.That(message.FileUrl, Is.Not.Null,
+                        "The file arrived as a line of text, key and all.");
+
+            Assert.That(await bob.DownloadEncryptedFileAsync(message.FileUrl!), Is.EqualTo(secret),
+                        "The recipient could not read the file that was sent to them.");
+
+            var key = message.FileUrl!.Fragment.TrimStart('#');
+
+            Assert.Multiple(() =>
+            {
+
+                Assert.That(MessagesSeen(), Has.Some.Contains("urn:xmpp:omemo:2"));
+
+                Assert.That(MessagesSeen(), Has.None.Contains(key),
+                            "The key stands in a stanza the server has seen.");
+
+                Assert.That(MessagesSeen(), Has.None.Contains("aesgcm"),
+                            "That there is a file, and where, stood beside the encryption.");
+
+            });
+
+            // XEP-0308: the last thing said, and said encrypted.
+            Assert.That((await alice.CorrectLastAsync("never mind", bob.BareJid))?.Encrypted, Is.True,
+                        "A correction after it would go out in the clear.");
+
+        }
+
+        /// <summary>
+        /// A recipient without OMEMO is told nothing - not in the clear instead.
+        /// </summary>
+        [Test]
+        public async Task WhoCannotReadTheMessage_IsNotToldInTheClear()
+        {
+
+            var alice = await ConnectAsync();
+
+            await using var bob = await BobAsync();
+
+            Assert.That(await alice.EnableOmemoAsync(), Is.True);
+
+            using var stream = new MemoryStream(SomeBytes(64));
+
+            var sent = await alice.SendOmemoFileAsync(bob.BareJid, stream, "x.bin");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(sent.Sent,                   Is.False);
+                Assert.That(sent.Message!.NoOmemoThere,  Is.True, "The reason is lost on the way.");
+                Assert.That(MessagesSeen(),              Is.Empty);
+            });
+
+        }
+
+        /// <summary>
+        /// Without OMEMO nothing is uploaded and nothing is said.
+        /// </summary>
+        [Test]
+        public async Task WithoutOmemo_NoFileGoesUp()
+        {
+
+            var alice = await ConnectAsync();
+
+            using var stream = new MemoryStream(SomeBytes(64));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => alice.SendOmemoFileAsync(alice.BareJid, stream, "x.bin"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => alice.SendOmemoRoomFileAsync(JID.Parse($"chat@conference.{server.Domain}"), stream, "x.bin"));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(server.Upload!.SlotCount,  Is.Zero, "The file went up before that was asked.");
+                Assert.That(MessagesSeen(),            Is.Empty);
+            });
+
+        }
+
+        #endregion
+
     }
 
 }

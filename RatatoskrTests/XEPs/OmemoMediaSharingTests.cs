@@ -390,6 +390,27 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region AMessageThatIsAnAddress_IsAboutAFile(Body, IsOne)
+
+        /// <summary>
+        /// The whole body or nothing: an address in a sentence is somebody
+        /// talking about a file, and an https address is one like any other.
+        /// </summary>
+        [TestCase("aesgcm://files.example/a#00ff",             true)]
+        [TestCase("  AESGCM://files.example/a#00ff\n",         true)]
+        [TestCase("aesgcm://files.example/a#00ff look here",   false)]
+        [TestCase("see aesgcm://files.example/a#00ff",         false)]
+        [TestCase("aesgcm:nothing",                            false)]
+        [TestCase("https://files.example/a#00ff",              false)]
+        [TestCase("",                                          false)]
+        [TestCase(null,                                        false)]
+        public void AMessageThatIsAnAddress_IsAboutAFile(String? Body, Boolean IsOne)
+        {
+            Assert.That(AesGcmUrl.InBody(Body) is not null, Is.EqualTo(IsOne));
+        }
+
+        #endregion
+
         #region (private) Encrypt(Content, out Key, out Nonce)
 
         /// <summary>
