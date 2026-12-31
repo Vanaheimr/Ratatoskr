@@ -91,6 +91,21 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                                         CancellationToken     CancellationToken);
 
     /// <summary>
+    /// An empty OMEMO message is to be sent - one that carries nothing but the
+    /// ratchet (XEP-0384, section 5.5.3).
+    /// </summary>
+    /// <param name="Timestamp">When it was written.</param>
+    /// <param name="Sender">The manager.</param>
+    /// <param name="To">Whose device it is for - a bare address.</param>
+    /// <param name="Message">The message, with a key for that one device.</param>
+    /// <param name="CancellationToken">A token to cancel the handling.</param>
+    public delegate Task OnOmemoEmptyMessageDelegate(DateTimeOffset         Timestamp,
+                                                     OmemoManager           Sender,
+                                                     JID                    To,
+                                                     OmemoEncryptedElement  Message,
+                                                     CancellationToken      CancellationToken);
+
+    /// <summary>
     /// What came out of the encryption for a single device.
     /// </summary>
     /// <param name="Jid">Whom it belongs to.</param>
@@ -282,6 +297,34 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// that wants to say it only once keeps that decision itself.
         /// </remarks>
         public event OnOmemoIdentityChangedDelegate? OnIdentityChanged;
+
+        /// <summary>
+        /// The counter from which on a message is answered with a heartbeat
+        /// (XEP-0384, section 6).
+        /// </summary>
+        public const UInt32 HeartbeatThreshold = 53;
+
+        /// <summary>
+        /// An empty message has been written and wants to be sent.
+        /// </summary>
+        /// <remarks>
+        /// Two occasions, both out of XEP-0384, section 6:
+        ///
+        /// <list type="bullet">
+        /// <item><b>A session has come out of a key exchange.</b> Its sender repeats
+        ///       the exchange until something comes back, and somebody who only
+        ///       reads would leave it at that for good.</item>
+        /// <item><b>The other side has written 53 messages without an answer.</b>
+        ///       All of them hang on one ratchet key, and a new one needs a message
+        ///       from here. Whoever only listens would take the ratchet's
+        ///       self-healing away from the one who talks.</item>
+        /// </list>
+        ///
+        /// <b>Without a listener none is written.</b> And none is written a second
+        /// time when it could not be sent: the next thing somebody writes does the
+        /// same.
+        /// </remarks>
+        public event OnOmemoEmptyMessageDelegate? OnEmptyMessage;
 
         #endregion
 
@@ -653,7 +696,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             try
             {
 
-                var (plaintext, check) = await DecryptEntryAsync(jid, element.SenderDeviceId, entry);
+                var (plaintext, check, empty) = await DecryptEntryAsync(jid, element.SenderDeviceId, entry);
 
                 // A message without a payload has nothing to show and is processed
                 // all the same - that is exactly what it exists for. It opens a
@@ -661,7 +704,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // side called send an empty one so that the side calling can stop
                 // repeating itself. That second kind carries no key exchange.
                 if (plaintext is null || element.Payload is null)
+                {
+                    Announce(empty, jid);
                     return null;
+                }
 
                 var raw = OmemoPayloadCipher.Decrypt(element.Payload, plaintext);
 
@@ -672,6 +718,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     _logger?.LogWarning("OMEMO: the envelope from {Jid} names another sender", jid);
                     return null;
                 }
+
+                // Only now, and not as soon as the session stands: whoever passes
+                // somebody else's message on as their own is not told that anybody
+                // has read it.
+                Announce(empty, jid);
 
                 return new OmemoDecrypted(envelope!.Content,
                                           element.SenderDeviceId,
@@ -693,7 +744,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// Fetches the 48 bytes out of the entry - by way of an existing session or
         /// by way of a key exchange.
         /// </summary>
-        private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check)> DecryptEntryAsync(
+        private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check, OmemoEncryptedElement? Empty)> DecryptEntryAsync(
             JID jid, UInt32 deviceId, OmemoKey entry)
         {
 
@@ -715,7 +766,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 {
                     _logger?.LogWarning("OMEMO: no session with {Jid}/{Device}, and the message brings " +
                                         "no key exchange along", jid, deviceId);
-                    return (null, OmemoIdentityCheck.New);
+                    return (null, OmemoIdentityCheck.New, null);
                 }
 
                 var sessions  = stored.All();
@@ -731,10 +782,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                     Byte[]             plaintext;
                     OmemoSessionState  advanced;
+                    Boolean            heartbeatDue;
 
                     try
                     {
-                        (plaintext, advanced) = ReadIn(sessions[i], message);
+                        (plaintext, advanced, heartbeatDue) = ReadIn(sessions[i], message);
                     }
                     catch (Exception e)
                     {
@@ -742,9 +794,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         continue;
                     }
 
-                    SaveInFront(jid, deviceId, advanced, sessions, i);
+                    var empty = SaveInFront(jid, deviceId, advanced, sessions, i, heartbeatDue);
 
-                    return (plaintext, OmemoIdentityCheck.Known);
+                    return (plaintext, OmemoIdentityCheck.Known, empty);
 
                 }
 
@@ -752,7 +804,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // reporting. That it did not fit into older ones either is not news.
                 failure!.Throw();
 
-                return (null, OmemoIdentityCheck.Known);
+                return (null, OmemoIdentityCheck.Known, null);
 
             }
             finally
@@ -772,21 +824,112 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// can write in this session. What cannot be read throws, and then there is
         /// nothing to store - neither the step of the ratchet nor the answer.
         /// </remarks>
-        private static (Byte[] Plaintext, OmemoSessionState Session) ReadIn(OmemoSessionState  session,
-                                                                            RatchetMessage     message)
+        private static (Byte[] Plaintext, OmemoSessionState Session, Boolean HeartbeatDue) ReadIn(OmemoSessionState  session,
+                                                                                                  RatchetMessage     message)
         {
 
             var ratchet    = DoubleRatchet.Import(session.Ratchet);
             var plaintext  = ratchet.Decrypt(message, session.AssociatedData);
+            var state      = ratchet.Export();
 
             return (plaintext,
                     session with {
-                        Ratchet  = ratchet.Export(),
+                        Ratchet  = state,
                         Origin   = session.Origin is null
                                        ? null
                                        : session.Origin with { Answered = true }
-                    });
+                    },
+                    IsHeartbeatDue(session.Ratchet, state, message.Header));
 
+        }
+
+        /// <summary>
+        /// Is this the first message with a counter of 53 or more under the ratchet
+        /// key the other side is writing with?
+        /// </summary>
+        /// <param name="before">The ratchet before the message was read.</param>
+        /// <param name="after">The ratchet afterwards.</param>
+        /// <param name="header">The header of the message.</param>
+        /// <remarks>
+        /// <b>Once per ratchet key and not once per message.</b> The heartbeat is on
+        /// its way while the other side goes on writing, and each of those messages
+        /// is above the threshold as well.
+        ///
+        /// A straggler of an earlier ratchet key does not count, however high its
+        /// counter: the other side has a new key already, and that is all a
+        /// heartbeat is for.
+        /// </remarks>
+        private static Boolean IsHeartbeatDue(RatchetState   before,
+                                              RatchetState   after,
+                                              RatchetHeader  header)
+        {
+
+            if (header.MessageNumber < HeartbeatThreshold ||
+                after.RemoteRatchetKey?.SequenceEqual(header.DhPublicKey) != true)
+                return false;
+
+            // The count is one more than the highest number read so far.
+            var readSoFar = before.RemoteRatchetKey?.SequenceEqual(header.DhPublicKey) == true
+                                ? before.ReceiveCount
+                                : 0;
+
+            return readSoFar <= HeartbeatThreshold;
+
+        }
+
+        /// <summary>
+        /// Writes an empty message in a session that has just been read in - and
+        /// gives back the session as it stands afterwards. Nothing is stored and
+        /// nothing is sent here.
+        /// </summary>
+        /// <remarks>
+        /// <b>It never carries a key exchange</b>, and that is what keeps two
+        /// clients from answering each other for ever: whatever has been read in
+        /// this session was the answer to one, if there was one to be answered.
+        ///
+        /// The 32 zero bytes stand where the key of the payload would be
+        /// (section 5.5.3). Nobody looks at them; the header around them brings the
+        /// new ratchet key.
+        ///
+        /// <b>Trust is not asked for</b> - section 8 exempts empty messages, because
+        /// they give nothing away. A device somebody has expressly refused gets none
+        /// all the same: refusing it means having nothing to do with it.
+        /// </remarks>
+        private (OmemoSessionState Session, OmemoEncryptedElement? Empty) WriteEmptyIn(OmemoSessionState  session,
+                                                                                       JID                jid,
+                                                                                       UInt32             deviceId)
+        {
+
+            // Without anybody to send it, it would be a gap in the numbering.
+            if (OnEmptyMessage is null ||
+                _store.TrustOf(jid.ToString(), deviceId) == OmemoTrust.Distrusted)
+                return (session, null);
+
+            var ratchet  = DoubleRatchet.Import(session.Ratchet);
+            var message  = OmemoWireFormat.Encode(ratchet.Encrypt(new Byte[32], session.AssociatedData));
+
+            return (session with { Ratchet = ratchet.Export() },
+                    new OmemoEncryptedElement(
+                        Identity.DeviceId,
+                        new Dictionary<JID, IReadOnlyList<OmemoKey>> {
+                            [jid] = [new OmemoKey(deviceId, message, IsKeyExchange: false)]
+                        },
+                        Payload: null));
+
+        }
+
+        /// <summary>
+        /// Hands an empty message to whoever sends it, once its session is stored.
+        /// </summary>
+        /// <remarks>
+        /// Not awaited, for the reason the bundle is not: the message that has just
+        /// been read does not wait for it. The discarded task cannot fault - the
+        /// invoker catches and logs every handler itself.
+        /// </remarks>
+        private void Announce(OmemoEncryptedElement? empty, JID jid)
+        {
+            if (empty is not null)
+                _ = OnEmptyMessage.InvokeAllAsync(handler => handler(Timestamp.Now, this, jid, empty, CancellationToken.None), _logger);
         }
 
         /// <summary>
@@ -801,14 +944,25 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// other they end up in the same one with the first message that is an
         /// answer to another.
         /// </remarks>
-        private void SaveInFront(JID                               jid,
-                                 UInt32                            deviceId,
-                                 OmemoSessionState                 session,
-                                 IReadOnlyList<OmemoSessionState>  sessions,
-                                 Int32                             index)
+        /// <returns>The heartbeat that is to be sent now, or null.</returns>
+        private OmemoEncryptedElement? SaveInFront(JID                               jid,
+                                                   UInt32                            deviceId,
+                                                   OmemoSessionState                 session,
+                                                   IReadOnlyList<OmemoSessionState>  sessions,
+                                                   Int32                             index,
+                                                   Boolean                           heartbeatDue)
+        {
 
-            => _store.SaveSession(jid.ToString(), deviceId,
-                                  session.InFrontOf(sessions.Where((_, i) => i != index)));
+            var (advanced, empty) = heartbeatDue
+                                        ? WriteEmptyIn(session, jid, deviceId)
+                                        : (session, null);
+
+            _store.SaveSession(jid.ToString(), deviceId,
+                               advanced.InFrontOf(sessions.Where((_, i) => i != index)));
+
+            return empty;
+
+        }
 
         /// <summary>
         /// Reads the message of a key exchange in the session that already came out
@@ -828,9 +982,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// Only a session begun over there is asked - its associated data names the
         /// other side first.
         /// </remarks>
-        private Byte[]? DecryptRepeated(OmemoKeyExchange  exchange,
-                                        JID               jid,
-                                        UInt32            deviceId)
+        private (Byte[] KeyAndHmac, OmemoEncryptedElement? Empty)? DecryptRepeated(OmemoKeyExchange  exchange,
+                                                                                   JID               jid,
+                                                                                   UInt32            deviceId)
         {
 
             var stored = _store.LoadSession(jid.ToString(), deviceId);
@@ -847,11 +1001,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 if (sessions[i].Origin?.IsRepeatedBy(exchange) != true)
                     continue;
 
-                var (plaintext, advanced) = ReadIn(sessions[i], message);
+                var (plaintext, advanced, heartbeatDue) = ReadIn(sessions[i], message);
 
-                SaveInFront(jid, deviceId, advanced, sessions, i);
-
-                return plaintext;
+                return (plaintext, SaveInFront(jid, deviceId, advanced, sessions, i, heartbeatDue));
 
             }
 
@@ -864,19 +1016,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                 Byte[]             plaintext;
                 OmemoSessionState  advanced;
+                Boolean            heartbeatDue;
 
                 try
                 {
-                    (plaintext, advanced) = ReadIn(sessions[i] with { Origin = OriginOf(exchange) }, message);
+                    (plaintext, advanced, heartbeatDue) = ReadIn(sessions[i] with { Origin = OriginOf(exchange) }, message);
                 }
                 catch (CryptographicException)
                 {
                     continue;
                 }
 
-                SaveInFront(jid, deviceId, advanced, sessions, i);
-
-                return plaintext;
+                return (plaintext, SaveInFront(jid, deviceId, advanced, sessions, i, heartbeatDue));
 
             }
 
@@ -912,7 +1063,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// keys, and every further one runs into it - until somebody switches OMEMO
         /// off and on again, which was the only thing that published a bundle.
         /// </remarks>
-        private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check)> AcceptExchangeAsync(
+        private async Task<(Byte[]? KeyAndHmac, OmemoIdentityCheck Check, OmemoEncryptedElement? Empty)> AcceptExchangeAsync(
             JID jid, UInt32 deviceId, OmemoKey entry)
         {
 
@@ -956,12 +1107,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                                    CancellationToken.None),
                                 _logger);
 
-                    return (null, check);
+                    return (null, check, null);
 
                 }
 
-                if (DecryptRepeated(exchange, jid, deviceId) is Byte[] repeated)
-                    return (repeated, check);
+                if (DecryptRepeated(exchange, jid, deviceId) is var (repeated, heartbeat))
+                    return (repeated, check, heartbeat);
 
                 var x3dh = X3DH.Accept(Identity,
                                        exchange.IdentityKey,
@@ -979,10 +1130,19 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // section 5.6 has it - and the one that was there stays readable.
                 // It may be one begun here a moment ago, which the other side is
                 // about to go on in.
-                var session = new OmemoSessionState(ratchet.Export(),
-                                                    x3dh.AssociatedData,
-                                                    OriginOf(exchange)).
-                                  InFrontOf(_store.LoadSession(jid.ToString(), deviceId)?.All() ?? []);
+                //
+                // And the side that began it is told so (section 6), with an empty
+                // message: until something comes back it has to send the key
+                // exchange along with everything it writes. Only here and not for
+                // a repeated exchange - whoever wrote ten messages before we were
+                // there is told once.
+                var (answered, empty) = WriteEmptyIn(new OmemoSessionState(ratchet.Export(),
+                                                                           x3dh.AssociatedData,
+                                                                           OriginOf(exchange)),
+                                                     jid,
+                                                     deviceId);
+
+                var session = answered.InFrontOf(_store.LoadSession(jid.ToString(), deviceId)?.All() ?? []);
 
                 var spent = x3dh.UsedPreKeyId is not null;
 
@@ -1015,7 +1175,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 if (spent)
                     _ = OnBundleChanged.InvokeAllAsync(handler => handler(Timestamp.Now, this, CancellationToken.None), _logger);
 
-                return (plaintext, check);
+                return (plaintext, check, empty);
 
             }
             finally

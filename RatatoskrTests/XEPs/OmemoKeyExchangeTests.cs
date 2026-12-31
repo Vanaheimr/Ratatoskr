@@ -78,6 +78,20 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             => message.KeyFor(jid, whom.Identity.DeviceId)!;
 
         /// <summary>
+        /// The empty messages this party wants sent, from now on.
+        /// </summary>
+        private static List<(JID To, OmemoEncryptedElement Message)> EmptyMessagesOf(OmemoManager party)
+        {
+
+            var written = new List<(JID, OmemoEncryptedElement)>();
+
+            party.OnEmptyMessage += (_, _, to, message, _) => { written.Add((to, message)); return Task.CompletedTask; };
+
+            return written;
+
+        }
+
+        /// <summary>
         /// A storage of a client that keeps one session per device and forgets
         /// the one before - python-omemo is such a client.
         /// </summary>
@@ -266,7 +280,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             Assert.That(await Read(bob, await Write(alice, BobJid, "one"), AliceJid), Is.EqualTo("one"));
 
-            // This client sends no empty messages, so one is put together here.
+            // Put together by hand, so that this asks for reading one and not for
+            // writing one.
             var session  = bobsStore.LoadSession(AliceJid.ToString(), alice.Identity.DeviceId)!;
             var ratchet  = DoubleRatchet.Import(session.Ratchet);
             var empty    = OmemoWireFormat.Encode(ratchet.Encrypt(new Byte[32], session.AssociatedData));
@@ -290,6 +305,281 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                         "It was an answer all the same.");
 
             Assert.That(await Read(bob, second, AliceJid), Is.EqualTo("two"));
+
+        }
+
+        #endregion
+
+        #region AnExchange_IsAnsweredOnceAndByItself()
+
+        /// <summary>
+        /// Section 6: whoever builds a session out of a key exchange answers with
+        /// an empty message - so that somebody who only reads does not leave the
+        /// other side repeating it for good.
+        /// </summary>
+        [Test]
+        public async Task AnExchange_IsAnsweredOnceAndByItself()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            var fromAlice  = EmptyMessagesOf(alice);
+            var fromBob    = EmptyMessagesOf(bob);
+
+            // Both before anything has come back, so both bring the exchange along.
+            var first      = await Write(alice, BobJid, "one");
+            var second     = await Write(alice, BobJid, "two");
+
+            Assert.That(await Read(bob, first,  AliceJid), Is.EqualTo("one"));
+            Assert.That(await Read(bob, second, AliceJid), Is.EqualTo("two"));
+
+            Assert.That(fromBob, Has.Count.EqualTo(1),
+                        "Once for the session, and not once for every message that repeats the exchange.");
+
+            var (to, answer) = fromBob.Single();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(to,                                          Is.EqualTo(AliceJid));
+                Assert.That(answer.Payload,                              Is.Null);
+                Assert.That(answer.Keys.Values.Sum(keys => keys.Count),  Is.EqualTo(1),
+                            "It is for the device that began, and for no other.");
+                Assert.That(KeyFor(answer, AliceJid, alice).IsKeyExchange, Is.False,
+                            "Two clients answering each other's exchanges with exchanges never stop.");
+            });
+
+            Assert.That(await alice.DecryptAsync(answer, BobJid), Is.Null, "There is nothing in it to show.");
+
+            // In the same chain as the empty message, and one further on: a key
+            // is used once, and this one would be unreadable otherwise.
+            Assert.That(await Read(alice, await Write(bob, AliceJid, "mine"), BobJid), Is.EqualTo("mine"),
+                        "What the empty message used up was not written down.");
+
+            var third = await Write(alice, BobJid, "three");
+
+            Assert.That(KeyFor(third, BobJid, bob).IsKeyExchange, Is.False,
+                        "Bob has written nothing, and Alice knows all the same that he can read her.");
+
+            Assert.That(await Read(bob, third, AliceJid), Is.EqualTo("three"));
+
+            Assert.That(fromAlice, Is.Empty, "An answer is not answered.");
+            Assert.That(fromBob,   Has.Count.EqualTo(1));
+
+        }
+
+        #endregion
+
+        #region TwoWhoBeginAtOnce_AnswerEachOtherOnce()
+
+        /// <summary>
+        /// Both begin, so both are owed an answer - one each, and then it is quiet.
+        /// </summary>
+        [Test]
+        public async Task TwoWhoBeginAtOnce_AnswerEachOtherOnce()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            var fromAlice  = EmptyMessagesOf(alice);
+            var fromBob    = EmptyMessagesOf(bob);
+
+            var ours       = await Write(alice, BobJid,   "from alice");
+            var theirs     = await Write(bob,   AliceJid, "from bob");
+
+            Assert.That(await Read(bob,   ours,   AliceJid), Is.EqualTo("from alice"));
+            Assert.That(await Read(alice, theirs, BobJid),   Is.EqualTo("from bob"));
+
+            Assert.That(await alice.DecryptAsync(fromBob.  Single().Message, BobJid),   Is.Null);
+            Assert.That(await bob.  DecryptAsync(fromAlice.Single().Message, AliceJid), Is.Null);
+
+            for (var i = 0; i < 3; i++)
+            {
+
+                var line  = await Write(alice, BobJid, $"alice {i}");
+                Assert.That(KeyFor(line, BobJid, bob).IsKeyExchange, Is.False);
+                Assert.That(await Read(bob, line, AliceJid), Is.EqualTo($"alice {i}"));
+
+                var reply = await Write(bob, AliceJid, $"bob {i}");
+                Assert.That(KeyFor(reply, AliceJid, alice).IsKeyExchange, Is.False);
+                Assert.That(await Read(alice, reply, BobJid), Is.EqualTo($"bob {i}"));
+
+            }
+
+            Assert.That(fromAlice, Has.Count.EqualTo(1));
+            Assert.That(fromBob,   Has.Count.EqualTo(1));
+
+        }
+
+        #endregion
+
+        #region SomebodyWhoOnlyReads_SendsAHeartbeat()
+
+        /// <summary>
+        /// Section 6: the first message under a ratchet key with a counter of 53
+        /// or more is answered with an empty one, and the counter begins again.
+        /// </summary>
+        /// <remarks>
+        /// The key exchange has been answered before, so what is counted here is
+        /// the heartbeat and nothing else.
+        /// </remarks>
+        [Test]
+        public async Task SomebodyWhoOnlyReads_SendsAHeartbeat()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            Assert.That(await Read(bob, await Write(alice, BobJid, "hello"), AliceJid), Is.EqualTo("hello"));
+            Assert.That(await Read(alice, await Write(bob, AliceJid, "hello"), BobJid), Is.EqualTo("hello"));
+
+            var fromBob  = EmptyMessagesOf(bob);
+
+            UInt32 CounterOf(OmemoEncryptedElement message)
+                => OmemoWireFormat.Decode(KeyFor(message, BobJid, bob).Data).Header.MessageNumber;
+
+            var skipped  = new List<OmemoEncryptedElement>();
+
+            for (var round = 0; round < 2; round++)
+            {
+
+                for (UInt32 i = 0; i < 53; i++)
+                {
+
+                    var line = await Write(alice, BobJid, $"{i}");
+
+                    Assert.That(CounterOf(line), Is.EqualTo(i));
+
+                    // One of them is late, to be read in between.
+                    if (i == 20)
+                        skipped.Add(line);
+                    else
+                        Assert.That(await Read(bob, line, AliceJid), Is.EqualTo($"{i}"));
+
+                }
+
+                Assert.That(fromBob, Has.Count.EqualTo(round), "Up to a counter of 52 there is nothing to do.");
+
+                Assert.That(await Read(bob, await Write(alice, BobJid, "53"), AliceJid), Is.EqualTo("53"));
+                Assert.That(fromBob, Has.Count.EqualTo(round + 1), "The counter has reached 53.");
+
+                // Written before the heartbeat arrives, and a straggler.
+                Assert.That(await Read(bob, await Write(alice, BobJid, "54"), AliceJid), Is.EqualTo("54"));
+                Assert.That(await Read(bob, skipped[round],                   AliceJid), Is.EqualTo("20"));
+                Assert.That(fromBob, Has.Count.EqualTo(round + 1), "Once per ratchet key is enough.");
+
+                Assert.That(fromBob[round].Message.Payload, Is.Null);
+                Assert.That(await alice.DecryptAsync(fromBob[round].Message, BobJid), Is.Null);
+
+                Assert.That(await Read(alice, await Write(bob, AliceJid, "still here"), BobJid), Is.EqualTo("still here"),
+                            "What the heartbeat used up was not written down.");
+
+            }
+
+        }
+
+        #endregion
+
+        #region AHeartbeat_IsDueWhenTheEarlierMessagesAreMissing()
+
+        /// <summary>
+        /// The first one to <b>arrive</b> counts, and not the one numbered 53. And
+        /// a straggler under a key the other side has given up is owed none.
+        /// </summary>
+        [Test]
+        public async Task AHeartbeat_IsDueWhenTheEarlierMessagesAreMissing()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            Assert.That(await Read(bob, await Write(alice, BobJid, "hello"), AliceJid), Is.EqualTo("hello"));
+            Assert.That(await Read(alice, await Write(bob, AliceJid, "hello"), BobJid), Is.EqualTo("hello"));
+
+            var fromBob  = EmptyMessagesOf(bob);
+            var lines    = new List<OmemoEncryptedElement>();
+
+            for (var i = 0; i <= 60; i++)
+                lines.Add(await Write(alice, BobJid, $"{i}"));
+
+            Assert.That(await Read(bob, lines[58], AliceJid), Is.EqualTo("58"));
+            Assert.That(fromBob, Has.Count.EqualTo(1));
+
+            Assert.That(await alice.DecryptAsync(fromBob[0].Message, BobJid), Is.Null);
+
+            // Under Alice's new ratchet key, and then one more under the old.
+            Assert.That(await Read(bob, await Write(alice, BobJid, "new"), AliceJid), Is.EqualTo("new"));
+            Assert.That(await Read(bob, lines[60],                         AliceJid), Is.EqualTo("60"));
+
+            Assert.That(fromBob, Has.Count.EqualTo(1));
+
+        }
+
+        #endregion
+
+        #region ARefusedDevice_GetsNoEmptyMessage()
+
+        /// <summary>
+        /// Section 8 lets an empty message go to a device nobody has decided
+        /// about. One that was expressly refused is another matter.
+        /// </summary>
+        [Test]
+        public async Task ARefusedDevice_GetsNoEmptyMessage([Values] Boolean refused)
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            // Undecided is not refused, even where nothing is trusted unasked.
+            bob.TrustNewDevicesBlindly = false;
+
+            Assert.That(await Read(bob, await Write(alice, BobJid, "hello"), AliceJid), Is.EqualTo("hello"));
+
+            if (refused)
+                Assert.That(bob.SetTrust(AliceJid, alice.Identity.DeviceId, OmemoTrust.Distrusted), Is.True);
+
+            var fromBob = EmptyMessagesOf(bob);
+
+            // A device that has lost its sessions and begins anew.
+            var again   = new OmemoMemoryStore();
+            again.SaveIdentity(alice.Identity.Export());
+            alice       = Party(again, AliceJid, () => bob);
+
+            Assert.That(await Read(bob, await Write(alice, BobJid, "again"), AliceJid), Is.EqualTo("again"));
+
+            Assert.That(fromBob, Has.Count.EqualTo(refused ? 0 : 1));
+
+        }
+
+        #endregion
+
+        #region WhoeverPassesAMessageOn_IsNotAnswered()
+
+        /// <summary>
+        /// Mallory hands on what Alice wrote as though it were his own. Bob
+        /// refuses it, and does not tell him that somebody was there to do so.
+        /// </summary>
+        [Test]
+        public async Task WhoeverPassesAMessageOn_IsNotAnswered()
+        {
+
+            OmemoManager alice = null!, bob = null!;
+            alice = Party(new OmemoMemoryStore(), AliceJid, () => bob);
+            bob   = Party(new OmemoMemoryStore(), BobJid,   () => alice);
+
+            var fromBob = EmptyMessagesOf(bob);
+
+            Assert.That(await bob.DecryptAsync(await Write(alice, BobJid, "for bob"),
+                                               JID.Parse("mallory@example.org")),
+                        Is.Null);
+
+            Assert.That(fromBob, Is.Empty);
 
         }
 

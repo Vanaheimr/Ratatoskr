@@ -739,13 +739,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1519
+far sides have always lived. No server has to be set up for any of it — 1527
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1516 | 3 |
-| Debian 13 | 1518 | 1 |
+| Windows | 1524 | 3 |
+| Debian 13 | 1526 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -1346,6 +1346,15 @@ distribution, session store, and the wiring.
   be unreadable with it. An answer is whatever can be read in that session, an
   empty message included. The other way round, a repeated exchange is recognised
   by its one-time key and read in the session that is already there
+- **Somebody who only reads answers all the same** (XEP-0384 §6, D161), with an
+  empty message that nobody gets to see: once for every session that comes out
+  of a key exchange, so that the other side can stop repeating it, and once when
+  the other side has reached a counter of 53 under one ratchet key. The second
+  is a MUST. Without it everything written to a listener hangs on that one key.
+  It asks for no receipt and says nothing about anybody being there. A device
+  that was expressly refused gets none, and neither does whoever passes somebody
+  else's message on as their own. `OmemoManager.OnEmptyMessage` hands it to
+  whoever uses the manager without a connection
 - **A replaced session stays readable** (D153). A key exchange from outside
   takes the place of the session that was there, as §5.6 demands. When two
   people write to each other for the first time at the same moment, both sides
@@ -1410,9 +1419,9 @@ distribution, session store, and the wiring.
   miss something.** It has dropped its own and we write in that one, until
   something arrives from it. python-omemo answers a key exchange at once, so the
   gap there is one round trip
-- **A key exchange is not answered on its own.** Section 6 recommends an empty
-  message, so that the other side can stop repeating it. Here the first reply
-  somebody writes does that
+- **A message for which there is no session is reported and not repaired.**
+  Section 6 recommends to begin a session with its sender and to say so with an
+  empty message. Here it takes the next thing somebody writes to them
 - **The signed prekey is rotated when OMEMO is switched on, not on a clock.**
   Once it is older than `SignedPreKeyMaxAge` (seven days by default) the next
   start replaces it. A client that runs for a month without a restart rotates

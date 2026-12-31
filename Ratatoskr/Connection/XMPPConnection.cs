@@ -5320,6 +5320,31 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             };
 
+            // The answer to a key exchange, or a heartbeat. Off this path and logged
+            // when it fails, both as above: the message that has just been read does
+            // not wait for it, and a lost one is made up for by the next thing
+            // somebody writes.
+            Omemo.OnEmptyMessage += (timestamp, sender, to, message, cancellationToken) =>
+            {
+
+                _ = Task.Run(async () =>
+                {
+
+                    try
+                    {
+                        await SendEmptyOmemoMessageAsync(to, message);
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogWarning("OMEMO: the empty message to {Jid} could not be sent: {Reason}", to, e.Message);
+                    }
+
+                });
+
+                return Task.CompletedTask;
+
+            };
+
             // Straight on outwards. Nothing is decided here and nothing may be:
             // the two explanations for a changed key cannot be told apart by a
             // program, and this layer has no human being to ask.
@@ -5331,6 +5356,25 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             OmemoDeviceId = Omemo.Identity.DeviceId;
 
         }
+
+        /// <summary>
+        /// XEP-0384, section 6: sends a message that carries nothing but the ratchet.
+        /// </summary>
+        /// <remarks>
+        /// <b>Not by way of the ordinary message</b>, which asks for a receipt and a
+        /// marker and says that somebody is there. Nobody has written this one, so
+        /// there is nothing to confirm and nobody present.
+        ///
+        /// To the bare address, because an OMEMO device is not a resource and nothing
+        /// says which one it is. With a <c>&lt;store/&gt;</c> hint (XEP-0334): the
+        /// device may be away by now, and from the outside this looks like a message
+        /// not worth keeping.
+        /// </remarks>
+        private Task SendEmptyOmemoMessageAsync(JID to, OmemoEncryptedElement message)
+
+            => SendAsync($"<message to='{XmlEscaping.Escape(to.Bare.ToString())}' type='chat' id='{GenerateMessageId()}'>" +
+                         message.ToXml().ToString(SaveOptions.DisableFormatting) +
+                         "<store xmlns='urn:xmpp:hints'/></message>");
 
         private readonly SemaphoreSlim _publishingOmemoBundle = new(1, 1);
 

@@ -411,6 +411,77 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region SomebodyWhoOnlyReads_EndsTheRepetitionAllTheSame()
+
+        /// <summary>
+        /// Bob reads and writes nothing. Alice's second message goes without the
+        /// key exchange all the same, because his client has answered it.
+        /// </summary>
+        /// <remarks>
+        /// <b>And neither of the two people notices.</b> The answer asks for no
+        /// receipt, says nothing about anybody being there, and shows up nowhere.
+        /// </remarks>
+        [Test]
+        public async Task SomebodyWhoOnlyReads_EndsTheRepetitionAllTheSame()
+        {
+
+            MakeContacts("alice", "bob");
+
+            var alice = await ConnectClientAsync("alice", createAccount: false);
+            var bob   = await ConnectClientAsync("bob",   createAccount: false);
+
+            var alicesStore = new OmemoMemoryStore();
+
+            await alice.EnableOmemoAsync(alicesStore);
+            await bob.EnableOmemoAsync();
+
+            var atAlice = 0;
+            alice.OnEncryptedMessage += (_, _, _, _, _) => { Interlocked.Increment(ref atAlice); return Task.CompletedTask; };
+            alice.OnMessage          += (_, _, _, _)    => { Interlocked.Increment(ref atAlice); return Task.CompletedTask; };
+
+            var bobJid   = JID.Parse($"bob@{Server.Domain}");
+            var aliceJid = JID.Parse($"alice@{Server.Domain}");
+
+            OmemoSessionOrigin? Origin()
+                => alicesStore.LoadSession(bobJid.ToString(), bob.Omemo!.Identity.DeviceId)?.Origin;
+
+            await alice.SendEncryptedMessageAsync(bobJid, "one");
+
+            Assert.That(Origin()?.BegunHere, Is.True);
+
+            await WaitFor(() => Origin()?.Answered == true, "the answer to the key exchange");
+
+            var second   = await alice.SendEncryptedMessageAsync(bobJid, "two");
+
+            String[] Messages()
+                => [.. Server.Sessions.SelectMany(s => s.Received).
+                                       Where(f => f.StartsWith("<message", StringComparison.Ordinal) &&
+                                                  f.Contains("<encrypted", StringComparison.Ordinal))];
+
+            await WaitFor(() => Messages().Any(f => f.Contains(second.MessageId!, StringComparison.Ordinal)),
+                          "Alice's second message at the server");
+
+            Assert.That(Messages().Single(f => f.Contains(second.MessageId!, StringComparison.Ordinal)),
+                        Does.Not.Contain("kex="));
+
+            var empty    = System.Xml.Linq.XElement.Parse(Messages().Single(f => !f.Contains("<payload", StringComparison.Ordinal)));
+
+            Assert.Multiple(() =>
+            {
+
+                Assert.That(empty.Attribute("to")?.Value, Is.EqualTo(aliceJid.ToString()));
+
+                Assert.That(empty.Elements().Select(e => e.Name.LocalName), Is.EquivalentTo(new[] { "encrypted", "store" }),
+                            "No receipt, no marker, and nobody is typing or present.");
+
+                Assert.That(atAlice, Is.Zero, "Alice was shown a message nobody has written.");
+
+            });
+
+        }
+
+        #endregion
+
         #region TheOwnOtherDevice_ReadsAlong()
 
         /// <summary>
@@ -460,13 +531,14 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             // And the sending device gets no entry for itself.
             //
-            // What is searched for is the message and not just any stanza with
-            // the OMEMO namespace: the first of those is a PEP publication,
-            // and nothing can be read off it about key entries.
+            // What is searched for is the message as Alice sent it, and not just
+            // any stanza with the OMEMO namespace: the first of those is a PEP
+            // publication, and nothing can be read off it about key entries. Bob's
+            // answer to the key exchange has no payload.
             var stanza = Server.Sessions
-                               .SelectMany(s => s.Sent)
+                               .SelectMany(s => s.Received)
                                .First(f => f.StartsWith("<message", StringComparison.Ordinal) &&
-                                           f.Contains("<encrypted",  StringComparison.Ordinal));
+                                           f.Contains("<payload",    StringComparison.Ordinal));
 
             var element = System.Xml.Linq.XElement.Parse(stanza);
 
