@@ -4609,10 +4609,69 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// <summary>
         /// XEP-0384: Publishes one's own bundle under the device identifier.
         /// </summary>
+        /// <remarks>
+        /// <b>Beside those of the other devices, and that has to be asked for.</b>
+        /// A PEP node keeps one entry unless told otherwise. It was not told, so
+        /// on Prosody the second device of a person pushed out the bundle of the
+        /// first, and nobody could begin a conversation with that one any more. The
+        /// server here keeps 256 by itself, which is why no test noticed.
+        ///
+        /// A node from before refuses the condition and is set up anew (section
+        /// 5.3.2). Where the service does neither, the bundle is published as it
+        /// used to be: one device that can be reached is better than none.
+        /// </remarks>
         public async Task<bool> PublishOmemoBundleAsync(UInt32             deviceId,
                                                         OmemoBundle        bundle,
                                                         CancellationToken  ct = default)
-            => await PublishPepAsync(OmemoPep.BundlesNode, deviceId.ToString(), bundle.ToXml(), ct);
+        {
+
+            var itemId   = deviceId.ToString();
+            var payload  = bundle.ToXml();
+            var answer   = await AskPepAsync(id => OmemoPep.PublishIq(id, OmemoPep.BundlesNode, itemId, payload, keepAll: true), ct);
+
+            if (IsPreconditionNotMet(answer))
+            {
+
+                var configured = await AskPepAsync(id => OmemoPep.KeepAllIq(id, OmemoPep.BundlesNode), ct);
+
+                if (configured?.Attr("type") == "result")
+                    answer = await AskPepAsync(id => OmemoPep.PublishIq(id, OmemoPep.BundlesNode, itemId, payload, keepAll: true), ct);
+
+            }
+
+            if (answer is null)
+            {
+                _logger.LogWarning("PEP: no answer to the publishing in {Node}", OmemoPep.BundlesNode);
+                return false;
+            }
+
+            if (answer.Attr("type") == "result")
+                return true;
+
+            _logger.LogWarning("PEP: {Node} does not keep the bundles of all devices, so another device of this " +
+                               "account may no longer be reachable: {Reason}",
+                               OmemoPep.BundlesNode, DescribeRejection(answer));
+
+            return await PublishPepAsync(OmemoPep.BundlesNode, itemId, payload, ct);
+
+        }
+
+        private async Task<XElement?> AskPepAsync(Func<String, String> request, CancellationToken ct)
+        {
+
+            var id = $"pep-{Interlocked.Increment(ref _pepCounter)}";
+
+            return await SendIqAsync(id, request(id), ct);
+
+        }
+
+        /// <summary>
+        /// Refused because the node is set up otherwise (XEP-0060, section 7.1.5).
+        /// </summary>
+        private static Boolean IsPreconditionNotMet(XElement? answer)
+            => answer?.Attr("type") == "error" &&
+               answer.Descendants().Any(e => e.Name.LocalName     == "precondition-not-met" &&
+                                             e.Name.NamespaceName == PubSubBuilder.ErrorNamespace);
 
         private async Task<bool> PublishPepAsync(string             node,
                                                  string             itemId,

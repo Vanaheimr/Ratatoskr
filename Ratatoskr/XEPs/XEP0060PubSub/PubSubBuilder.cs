@@ -215,6 +215,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public const string OwnerNamespace = "http://jabber.org/protocol/pubsub#owner";
 
         /// <summary>
+        /// The namespace of the conditions beside a stanza error (XEP-0060, section 12.21).
+        /// </summary>
+        public const string ErrorNamespace = "http://jabber.org/protocol/pubsub#errors";
+
+        /// <summary>
         /// Create a new node
         /// </summary>
         /// <param name="configuration">

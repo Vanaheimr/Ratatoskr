@@ -739,13 +739,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1515
+far sides have always lived. No server has to be set up for any of it — 1519
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1512 | 3 |
-| Debian 13 | 1514 | 1 |
+| Windows | 1516 | 3 |
+| Debian 13 | 1518 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -902,7 +902,7 @@ real `XMPPClient` instances to log in at the same time and talk to each other:
 - XEP-0060 §8.1/§8.2 creating and configuring nodes: `<create/>` with an
   optional form, `<configure/>` in the `#owner` namespace, and **the owner
   only**. A created node exists before anything is in it. Effective fields:
-  `pubsub#max_items` (a smaller limit applies immediately),
+  `pubsub#max_items` (a smaller limit applies immediately, `max` is no limit),
   `pubsub#persist_items` (a node without storage only notifies),
   `pubsub#access_model` and `pubsub#roster_groups_allowed`. **All five** models
   are offered — `open`, `presence`, `whitelist`, `roster` and `authorize`;
@@ -1317,6 +1317,11 @@ distribution, session store, and the wiring.
 
 **What was decided along the way, and why:**
 
+- **The node of the bundles keeps those of all devices**, because it is asked to
+  (`pubsub#max_items` = `max`, §5.3.2), and one that is set up otherwise is set up
+  anew. A PEP node keeps one entry by itself: on Prosody the second device of a
+  person used to push out the bundle of the first, which could then not be
+  written to any more. It is back once that device publishes again.
 - **A device with no bundle is skipped — and named.** Not sending would make a
   person unreachable through a single broken device; sending in the clear would
   be the worst answer, because the sender then believes they encrypted.

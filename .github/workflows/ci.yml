@@ -163,11 +163,11 @@ jobs:
       # where the setups that produce those far sides have always lived. So a
       # hosted runner can execute all of it.
       #
-      # Expect 1515 tests, and the two legs owe different numbers, which is the
+      # Expect 1519 tests, and the two legs owe different numbers, which is the
       # one thing worth reading carefully here:
       #
-      #   windows-latest       1512 passed, 3 skipped
-      #   debian-13-container  1514 passed, 1 skipped
+      #   windows-latest       1516 passed, 3 skipped
+      #   debian-13-container  1518 passed, 1 skipped
       #
       # Measured on 31 Dec 2026, on both platforms. The date is named because
       # naming it costs nothing and does not rot: it cannot keep these numbers

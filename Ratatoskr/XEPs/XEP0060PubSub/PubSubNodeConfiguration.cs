@@ -30,7 +30,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// <param name="AccessModel">Who gets at the entries.</param>
     /// <param name="MaxItems">
     /// How many entries the node keeps; once the limit is reached, the oldest gives
-    /// way.
+    /// way. <see cref="AsManyAsPossible"/> for <c>max</c>, which leaves the number to
+    /// the service.
     /// </param>
     /// <param name="PersistItems">
     /// Are entries kept at all? A node without storage only reports - whoever was
@@ -79,6 +80,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public const String MaxItemsVariable = "pubsub#max_items";
 
         /// <summary>
+        /// As many entries as the service keeps at all.
+        /// </summary>
+        public const Int32 AsManyAsPossible = Int32.MaxValue;
+
+        /// <summary>
+        /// What <see cref="AsManyAsPossible"/> is called in a form (XEP-0060,
+        /// <c>pubsub#config-node-max</c>).
+        /// </summary>
+        public const String MaxItemsMax = "max";
+
+        /// <summary>
         /// The field for the storage.
         /// </summary>
         public const String PersistItemsVariable = "pubsub#persist_items";
@@ -104,6 +116,30 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                    PubSubAccessModel.Authorize  => "authorize",
                    _                            => "open"
                };
+
+        /// <summary>
+        /// The number of entries as it stands in the form.
+        /// </summary>
+        public static String NameOf(Int32 maxItems)
+            => maxItems == AsManyAsPossible
+                   ? MaxItemsMax
+                   : maxItems.ToString();
+
+        /// <summary>
+        /// Reads a number of entries: a number, or <c>max</c>.
+        /// </summary>
+        public static Boolean TryReadMaxItems(String? value, out Int32 maxItems)
+        {
+
+            if (value == MaxItemsMax)
+            {
+                maxItems = AsManyAsPossible;
+                return true;
+            }
+
+            return Int32.TryParse(value, out maxItems);
+
+        }
 
         /// <summary>
         /// Reads an access model.
@@ -144,7 +180,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public XElement ToForm()
             => DataForm.Form("form", FormType,
                    DataForm.Field     (AccessModelVariable,  "list-single", "Who gets at the entries", NameOf(AccessModel)),
-                   DataForm.Field     (MaxItemsVariable,     "text-single", "Entries kept",            MaxItems.ToString()),
+                   DataForm.Field     (MaxItemsVariable,     "text-single", "Entries kept",            NameOf(MaxItems)),
                    DataForm.Field     (PersistItemsVariable, "boolean",     "Keep entries",            DataForm.Boolean(PersistItems)),
                    DataForm.MultiField(RosterGroupsVariable, "list-multi",  "Permitted roster groups", RosterGroups));
 
@@ -154,7 +190,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public XElement ToSubmit()
             => DataForm.Form("submit", FormType,
                    DataForm.Field     (AccessModelVariable,  null, null, NameOf(AccessModel)),
-                   DataForm.Field     (MaxItemsVariable,     null, null, MaxItems.ToString()),
+                   DataForm.Field     (MaxItemsVariable,     null, null, NameOf(MaxItems)),
                    DataForm.Field     (PersistItemsVariable, null, null, DataForm.Boolean(PersistItems)),
                    DataForm.MultiField(RosterGroupsVariable, null, null, RosterGroups));
 
@@ -206,7 +242,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         break;
 
                     case MaxItemsVariable:
-                        if (!Int32.TryParse(value, out count) || count < 1)
+                        if (!TryReadMaxItems(value, out count) || count < 1)
                             return false;
                         break;
 
@@ -281,7 +317,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         break;
 
                     case MaxItemsVariable:
-                        if (!Int32.TryParse(value, out count))
+                        if (!TryReadMaxItems(value, out count))
                             return false;
                         found = true;
                         break;

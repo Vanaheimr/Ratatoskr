@@ -288,7 +288,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// <summary>
         /// Publishes an entry in a PEP node of one's own.
         /// </summary>
-        public static String PublishIq(String id, String node, String itemId, XElement payload)
+        /// <param name="keepAll">
+        /// The node has to keep every entry and not only the newest, which is what
+        /// a PEP node does by itself. Section 5.3.2 demands it for the bundles:
+        /// there every device has an entry of its own.
+        /// </param>
+        public static String PublishIq(String id, String node, String itemId, XElement payload, Boolean keepAll = false)
             => $"<iq type='set' id='{XmlEscaping.Escape(id)}'>" +
                $"<pubsub xmlns='{PubSubNamespace}'>" +
                $"<publish node='{XmlEscaping.Escape(node)}'>" +
@@ -302,9 +307,32 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                "<field var='FORM_TYPE' type='hidden'>" +
                "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>" +
                "<field var='pubsub#access_model'><value>open</value></field>" +
+               (keepAll
+                    ? $"<field var='{PubSubNodeConfiguration.MaxItemsVariable}'><value>{PubSubNodeConfiguration.MaxItemsMax}</value></field>"
+                    : "") +
                "</x></publish-options>" +
 
                "</pubsub></iq>";
+
+        /// <summary>
+        /// Has a PEP node of one's own keep every entry, open to everybody.
+        /// </summary>
+        /// <remarks>
+        /// Section 5.3.2: a node that is there already and is set up otherwise
+        /// refuses the publication, and has to be set up anew. Only the two
+        /// settings that matter - what is not named stays as it was (XEP-0060,
+        /// section 8.2.4).
+        /// </remarks>
+        public static String KeepAllIq(String id, String node)
+            => $"<iq type='set' id='{XmlEscaping.Escape(id)}'>" +
+               $"<pubsub xmlns='{PubSubBuilder.OwnerNamespace}'>" +
+               $"<configure node='{XmlEscaping.Escape(node)}'>" +
+               "<x xmlns='jabber:x:data' type='submit'>" +
+               "<field var='FORM_TYPE' type='hidden'>" +
+               $"<value>{PubSubNodeConfiguration.FormType}</value></field>" +
+               $"<field var='{PubSubNodeConfiguration.AccessModelVariable}'><value>open</value></field>" +
+               $"<field var='{PubSubNodeConfiguration.MaxItemsVariable}'><value>{PubSubNodeConfiguration.MaxItemsMax}</value></field>" +
+               "</x></configure></pubsub></iq>";
 
         /// <summary>
         /// Fetches an entry out of the PEP node of somebody else.

@@ -543,6 +543,148 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region TheBundleNode_KeepsEveryDevice()
+
+        /// <summary>
+        /// The node of the bundles is created so that it keeps all of them
+        /// (XEP-0384, section 5.3.2).
+        /// </summary>
+        /// <remarks>
+        /// A PEP node keeps one entry unless told otherwise. This server keeps 256
+        /// by itself, so what is looked at is what was asked for.
+        /// </remarks>
+        [Test]
+        public async Task TheBundleNode_KeepsEveryDevice()
+        {
+
+            var alice  = await ConnectClientAsync("alice");
+            var phone  = OmemoIdentity.Create(1000);
+
+            Assert.That(await alice.Connection.PublishOmemoBundleAsync(phone.DeviceId, phone.Bundle()), Is.True);
+
+            var settings = Server.GetAccount($"alice@{Server.Domain}")!.PepNodeConfiguration(OmemoPep.BundlesNode)!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(settings.MaxItems,     Is.EqualTo(PubSubNodeConfiguration.AsManyAsPossible));
+                Assert.That(settings.AccessModel,  Is.EqualTo(PubSubAccessModel.Open));
+            });
+
+        }
+
+        #endregion
+
+        #region ANodeThatKeptOneBundle_IsSetUpAnew()
+
+        /// <summary>
+        /// A node from before keeps one bundle. It is set up anew, and then the
+        /// second device no longer pushes out the first.
+        /// </summary>
+        /// <remarks>
+        /// <b>Found on a real Prosody.</b> A person with two devices could be
+        /// written to only on the one that came last: the bundle of the other was
+        /// gone, and without it nobody can begin a session with it.
+        /// </remarks>
+        [Test]
+        public async Task ANodeThatKeptOneBundle_IsSetUpAnew()
+        {
+
+            var alice    = await ConnectClientAsync("alice");
+            var bob      = await ConnectClientAsync("bob");
+            var account  = Server.GetAccount($"alice@{Server.Domain}")!;
+
+            Assert.That(account.CreatePepNode(OmemoPep.BundlesNode,
+                                              new PubSubNodeConfiguration(PubSubAccessModel.Presence, MaxItems: 1)),
+                        Is.True);
+
+            foreach (var device in new[] { OmemoIdentity.Create(1000), OmemoIdentity.Create(2000) })
+                Assert.That(await alice.Connection.PublishOmemoBundleAsync(device.DeviceId, device.Bundle()), Is.True);
+
+            var (first,  _) = await bob.Connection.FetchOmemoBundleAsync(JID.Parse($"alice@{Server.Domain}"), 1000);
+            var (second, _) = await bob.Connection.FetchOmemoBundleAsync(JID.Parse($"alice@{Server.Domain}"), 2000);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(first,   Is.Not.Null, "The bundle of the first device is gone.");
+                Assert.That(second,  Is.Not.Null, "The bundle of the second device is not there.");
+            });
+
+        }
+
+        #endregion
+
+        #region AServiceThatDoesNotKnowMax_StillGetsTheBundle()
+
+        /// <summary>
+        /// A service that refuses the condition itself still gets the bundle, as
+        /// it used to: one device that can be reached is better than none.
+        /// </summary>
+        [Test]
+        public async Task AServiceThatDoesNotKnowMax_StillGetsTheBundle()
+        {
+
+            var published = new List<String>();
+
+            Server.OnStanzaReceived += async (_, _, session, frame, _) =>
+            {
+
+                if (!frame.Contains("<publish ", StringComparison.Ordinal))
+                    return;
+
+                lock (published)
+                    published.Add(frame);
+
+                if (frame.Contains(PubSubNodeConfiguration.MaxItemsVariable, StringComparison.Ordinal))
+                    await session.SendAsync($"<iq type='error' id='{XElement.Parse(frame).Attribute("id")!.Value}'>" +
+                                            "<error type='modify'><bad-request xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>");
+
+            };
+
+            var alice  = await ConnectClientAsync("alice");
+            var phone  = OmemoIdentity.Create(1000);
+
+            Assert.That(await alice.Connection.PublishOmemoBundleAsync(phone.DeviceId, phone.Bundle()), Is.True);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(published,      Has.Count.EqualTo(2));
+                Assert.That(published[^1],  Does.Not.Contain(PubSubNodeConfiguration.MaxItemsVariable));
+                Assert.That(published[^1],  Does.Contain("<value>open</value>"));
+            });
+
+        }
+
+        #endregion
+
+        #region AsManyAsPossible_IsCalledMax()
+
+        /// <summary>
+        /// <c>max</c> stands for a number in every form of a node, in both
+        /// directions - Prosody says it back about a node that was given it.
+        /// </summary>
+        [Test]
+        public void AsManyAsPossible_IsCalledMax()
+        {
+
+            var all = new PubSubNodeConfiguration(MaxItems: PubSubNodeConfiguration.AsManyAsPossible);
+
+            Assert.That(all.ToSubmit().ToString(), Does.Contain("<value>max</value>"));
+
+            Assert.Multiple(() =>
+            {
+
+                Assert.That(PubSubNodeConfiguration.TryReadForm(all.ToForm(), out var offered), Is.True);
+                Assert.That(offered?.MaxItems, Is.EqualTo(PubSubNodeConfiguration.AsManyAsPossible));
+
+                Assert.That(PubSubNodeConfiguration.TryRead(all.ToSubmit(), PubSubNodeConfiguration.Default, out var submitted), Is.True);
+                Assert.That(submitted?.MaxItems, Is.EqualTo(PubSubNodeConfiguration.AsManyAsPossible));
+
+            });
+
+        }
+
+        #endregion
+
         #region AnUnknownNode_IsAnsweredWithItemNotFound()
 
         /// <summary>

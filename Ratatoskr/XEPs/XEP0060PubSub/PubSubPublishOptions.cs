@@ -93,7 +93,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         break;
 
                     case PubSubNodeConfiguration.MaxItemsVariable:
-                        if (!Int32.TryParse(value, out var read) || read < 1)
+                        if (!PubSubNodeConfiguration.TryReadMaxItems(value, out var read) || read < 1)
                             return false;
                         count = read;
                         break;
