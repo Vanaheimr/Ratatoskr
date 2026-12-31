@@ -87,15 +87,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// turn: whoever wants Alice shut out fails at her name often enough
         /// and the server does the rest. A counter on the stream costs the
         /// guesser a fresh connection for every handful of tries and costs
-        /// nobody else anything - which is the measure RFC 6120, section 13.12
-        /// names as limiting the number of authentication attempts per
-        /// connection.
+        /// nobody else anything - RFC 6120, section 6.4.5 asks for a limited
+        /// number of retries, between two and five.
         ///
         /// <b>What it does not do</b> is bound the attempts per unit of time:
-        /// whoever reconnects begins at zero. Bounding that means counting per
-        /// remote address, and no address reaches this far - the sessions are
-        /// built by the WebSocket and the TCP links and neither hands one down.
-        /// That is a further step and not this one.
+        /// whoever reconnects begins at zero. That is what
+        /// <see cref="XMPPServer.MaxAuthenticationFailuresPerAddress"/> is for.
         /// </remarks>
         internal Int32 FailedAuthentications { get; set; }
 

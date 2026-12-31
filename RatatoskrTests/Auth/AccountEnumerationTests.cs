@@ -31,15 +31,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 {
 
     /// <summary>
-    /// RFC 6120, section 13.11 ("Directory Harvesting"): the server shall not
-    /// give away whether an account exists — "not reveal whether or not an
-    /// account exists at a server when an entity attempts to authenticate".
+    /// RFC 6120, sections 6.5.10 and 13.11 ("Directory Harvesting"): the server
+    /// shall not give away whether an account exists — "no differentiation is
+    /// made between incorrect credentials and a nonexistent username", and
+    /// neither is the <b>timing</b> of an answer to make one.
     /// </summary>
     /// <remarks>
     /// The error value alone is not enough for that. <c>&lt;not-authorized/&gt;</c>
-    /// expressly covers both cases (section 6.5.10: "this might include, but is
-    /// not limited to, the case in which the user does not exist"), and the
-    /// server did send exactly that in both cases before as well. What gave it
+    /// expressly covers both cases (section 6.5.10: it "includes but is not
+    /// limited to the case of incorrect credentials or a nonexistent username"),
+    /// and the server did send exactly that in both cases before as well. What gave it
     /// away was the <b>course of events</b>: an existing account got a
     /// challenge to its first message and failed only at the second, an unknown
     /// one failed at once. One round of difference, and any list of names is
@@ -386,6 +387,145 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                             "The length of the salt tells the two apart.");
 
             });
+
+        }
+
+        #endregion
+
+        #region AnUnknownAccount_ClaimsTheIterationCountOfTheOthers()
+
+        /// <summary>
+        /// Where the accounts were derived with more than the default, an
+        /// unknown name claims the same.
+        /// </summary>
+        /// <remarks>
+        /// The test above holds for a server that never touched the default -
+        /// which the documentation of that default advises against. Everybody
+        /// who took the advice had a server whose real accounts said 10000 and
+        /// whose invented ones said 4096, readable without a password.
+        /// </remarks>
+        [Test]
+        public async Task AnUnknownAccount_ClaimsTheIterationCountOfTheOthers()
+        {
+
+            Server.AddAccount("alice", XMPPCredentials.FromPassword("pw", iterationCount: 10_000));
+
+            await FailingConnectAsync(SingleAttempt("alice", "wrong"));
+            await FailingConnectAsync(SingleAttempt("nobody"));
+
+            var sessions = Server.AllSessions;
+
+            Assert.That(sessions, Has.Count.EqualTo(2));
+
+            Assert.Multiple(() =>
+            {
+
+                Assert.That(ValueOf(ServerFirst(sessions[0]), "i"), Is.EqualTo("10000"),
+                            "Without a count of its own on the account the comparison says nothing.");
+
+                Assert.That(ValueOf(ServerFirst(sessions[1]), "i"), Is.EqualTo("10000"),
+                            "The iteration count tells the two apart.");
+
+            });
+
+        }
+
+        #endregion
+
+        #region TheUsualIterationCount_FollowsTheAccounts()
+
+        /// <summary>
+        /// What counts is what most accounts have at the moment - also after
+        /// some were replaced, removed, or read back from a store.
+        /// </summary>
+        [Test]
+        public async Task TheUsualIterationCount_FollowsTheAccounts()
+        {
+
+            static XMPPCredentials With(Int32 iterations)
+                => XMPPCredentials.FromPassword("pw", iterationCount: iterations);
+
+            var store = new InMemoryAccountStore();
+
+            await using (var server = Watched(new XMPPServer(accountStore: store)))
+            {
+
+                Assert.That(server.UsualIterationCount, Is.EqualTo(XMPPCredentials.DefaultIterationCount), "without any account");
+
+                server.AddAccount("a", With(5000));
+                server.AddAccount("b", With(6000));
+                server.AddAccount("c", With(6000));
+                Assert.That(server.UsualIterationCount, Is.EqualTo(6000), "two against one");
+
+                server.AddAccount("c", With(5000));
+                Assert.That(server.UsualIterationCount, Is.EqualTo(5000), "after one was replaced");
+
+                server.AddAccount("d", With(6000));
+                server.AddAccount("e", With(6000));
+                Assert.That(server.UsualIterationCount, Is.EqualTo(6000), "three against two");
+
+                server.RemoveAccount($"d@{server.Domain}");
+                server.RemoveAccount($"e@{server.Domain}");
+                Assert.That(server.UsualIterationCount, Is.EqualTo(5000), "after two were removed");
+
+            }
+
+            await using var next = Watched(new XMPPServer(accountStore: store));
+
+            Assert.That(next.UsualIterationCount, Is.EqualTo(5000), "read back from the store");
+
+        }
+
+        #endregion
+
+        #region OverPlain_AnUnknownAccountTakesAsLong()
+
+        /// <summary>
+        /// Over PLAIN the server computes for an unknown name as well.
+        /// </summary>
+        /// <remarks>
+        /// RFC 6120, section 13.11 names the timing as one of the things that
+        /// betray an account. For a real one PBKDF2 is computed, for an unknown
+        /// one nothing was - a difference anybody can measure from outside.
+        ///
+        /// Comparing two durations would measure the machine. So the derivation
+        /// is made so expensive that it cannot be missed - three million rounds -
+        /// and what is checked is only that it took place: a tenth of a second
+        /// is far less than it needs anywhere and far more than an answer
+        /// without it. A machine under load only makes it longer. The account
+        /// that sets the count is put together from keys, so nobody computes
+        /// anything for it.
+        /// </remarks>
+        [Test]
+        public async Task OverPlain_AnUnknownAccountTakesAsLong()
+        {
+
+            var alice = await ConnectClientAsync("alice", maxReconnectAttempts: 0);
+
+            Server.RemoveAccount($"alice@{Server.Domain}");
+            Server.AddAccount("expensive",
+                              XMPPCredentials.FromStored(
+                                  new Byte[16],
+                                  3_000_000,
+                                  new Dictionary<SCRAMMechanism, SCRAMKeys> {
+                                      [SCRAMMechanism.ScramSha256] = new (new Byte[32], new Byte[32])
+                                  }));
+
+            var session  = Server.AllSessions.Single();
+            var before   = session.Sent.Count;
+            var watch    = System.Diagnostics.Stopwatch.StartNew();
+
+            await alice.SendRawAsync(
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>" +
+                Convert.ToBase64String(Encoding.UTF8.GetBytes("\0nobody\0wrong")) +
+                "</auth>");
+
+            await WaitFor(() => session.Sent.Skip(before).Any(f => f.Contains("not-authorized", StringComparison.Ordinal)),
+                          "the refusal of the unknown name",
+                          TimeSpan.FromSeconds(60));
+
+            Assert.That(watch.Elapsed, Is.GreaterThan(TimeSpan.FromMilliseconds(100)),
+                        "The refusal came at once: for an unknown name nothing was computed.");
 
         }
 

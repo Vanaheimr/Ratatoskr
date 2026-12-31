@@ -144,7 +144,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// <remarks>
         /// An <b>unknown</b> user name is no reason to break off. The exchange
         /// then carries on with invented credentials and fails at the proof -
-        /// where it fails with a wrong password too (RFC 6120, section 13.11).
+        /// where it fails with a wrong password too (RFC 6120, section 6.5.10).
         /// An immediate failure would be the information that the account does
         /// not exist, and that regardless of which error word stands with it.
         /// </remarks>

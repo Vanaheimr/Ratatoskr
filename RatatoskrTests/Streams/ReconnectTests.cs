@@ -352,7 +352,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         /// again; one that says no is not.
         /// </summary>
         /// <remarks>
-        /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity
+        /// RFC 6120, section 6.5.11: "it is advisable for the initiating entity
         /// to try again later". A server that restarts comes back before its
         /// user database does, so this is what the first attempt after an outage
         /// meets - and every refusal used to be the last word.

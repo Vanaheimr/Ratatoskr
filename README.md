@@ -327,7 +327,8 @@ whose Python strings are code points by nature — in `XMPPConformanceTests`,
 | TLS (§5) | ⚠️ `wss://` over the WebSocket transport; `XMPPConnection.ServerCertificateValidator` allows a validation of your own, `null` leaves it to the operating system. No STARTTLS (§5.4) — WebSocket brings TLS along underneath, but a plaintext `ws://` is not refused |
 | SASL negotiation and exchange (§6) | ✅ Client and server; the client takes the strongest offered mechanism and never a weaker one than last time, the server rejects one it did not offer |
 | SASL abort (§6.4.4) | ✅ `<abort/>` is answered with `<failure><aborted/></failure>`, the half-started SCRAM exchange is discarded, and the stream is **not** ended — an abort is a foreseen step, not a violation. On the client connection and on the S2S stream; the initiator of an S2S stream does not answer it, it would be the sender |
-| Directory harvesting (§13.11) | ⚠️ An unknown username gets the same SCRAM exchange as a known one — invented credentials derived from the name and a server key, with rejection only at the proof. Otherwise the answer would be in the flow rather than in the error word. The server key lives in the process, so across a restart the invented salts change; with PLAIN the timing still differs. The section's remaining countermeasures — rate limiting, error detail only to authenticated users — are missing |
+| Directory harvesting (§6.5.10, §13.11) | ⚠️ An unknown username gets the same SCRAM exchange as a known one — invented credentials from the name and a server key that the account store keeps, claiming the iteration count most accounts have, refused only at the proof. Over PLAIN the server derives for an unknown name as well, so the timing (§13.11) does not tell the two apart either. **What remains:** where accounts differ in their iteration count, one with an unusual count is recognisable as existing — and so is one that has key material for SHA-1 only, by the time PLAIN takes |
+| Guessing passwords (§6.4.5) | ✅ Five wrong passwords end the stream (`MaxAuthenticationFailuresPerStream`), and thirty within five minutes shut the address out for the rest of that time, however many connections they were spread over (`MaxAuthenticationFailuresPerAddress`, `AuthenticationFailureWindow`; for IPv6 the /64 counts). From there on every login gets `<temporary-auth-failure/>` before the password is looked at. Never per account: that would be a lock a stranger can turn. **This machine itself is not counted**, because behind a reverse proxy every client looks like it — behind a proxy `AddressOfClient` has to say who is asking, otherwise there is no limit per address, or one that all clients share |
 | Resource binding (§7) | ✅ `XMPPConnection.Resource` (default `console-<pid>`, `null` leaves the choice to the server); a `<conflict/>` is followed by a second attempt without a request, every other rejection aborts |
 | Legacy session (RFC 3921) | ✅ Skipped when the feature itself carries `<optional/>` |
 | Stanza errors (§8.3) | ✅ Type, condition, text and `by` are parsed; pending requests fail instead of appearing to succeed |
@@ -738,13 +739,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1487
+far sides have always lived. No server has to be set up for any of it — 1503
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1484 | 3 |
-| Debian 13 | 1486 | 1 |
+| Windows | 1500 | 3 |
+| Debian 13 | 1502 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -803,8 +804,11 @@ real `XMPPClient` instances to log in at the same time and talk to each other:
   credentials derived from the name and a server key — different per name,
   always the same for the same name — and the rejection comes only at the
   proof. Otherwise the answer to "does this account exist?" would be in the
-  flow, whatever error word accompanies it (RFC 6120 §13.11, "Directory
-  Harvesting")
+  flow, whatever error word accompanies it (RFC 6120 §6.5.10). Over PLAIN,
+  where the flow is the same anyway, it is derived for both alike, so the
+  answer is not in the timing either
+- **Guessing is limited** per stream and per remote address, never per
+  account. Behind a reverse proxy `AddressOfClient` has to be set
 - Accounts and rosters through `IXMPPAccountStore`: `InMemoryAccountStore`
   (default) or `FileAccountStore` for state that survives a restart
 - Routing by domain: what does not belong here goes out through `IServerLinks`;
@@ -1142,13 +1146,7 @@ server implementation:
   and is not reachable: .NET exposes no TLS exporter. What is bound here is
   therefore the certificate, not the session, so a man in the middle holding
   the server's own key is not caught by it, and a fleet sharing one certificate
-  binds to a value that is not unique to the connection. ~~An unknown account is rejected
-  before the exchange begins.~~ Fixed: the exchange runs to the end for an
-  unknown name too and fails at the proof (RFC 6120 §13.11, see D50). The
-  server key from which the invented salts arise lives in the process, though —
-  across a restart they change, real ones do not. With **PLAIN** the flow is
-  identical anyway; only the timing differs there, because an existing account
-  computes PBKDF2 and an unknown one does not.
+  binds to a value that is not unique to the connection.
 - **The downgrade protection is a trust-on-first-use.** `PinnedSaslMechanism`
   covers every connection from the second one on; only whoever sets
   `MinimumSaslMechanism` themselves covers the very first. And the pinning

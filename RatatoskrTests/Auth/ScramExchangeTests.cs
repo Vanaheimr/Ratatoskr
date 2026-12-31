@@ -77,7 +77,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         /// <summary>
         /// Invented credentials for a name without an account - the same thing
-        /// the server puts in (RFC 6120, section 13.11).
+        /// the server puts in (RFC 6120, section 6.5.10).
         /// </summary>
         private static XMPPCredentials Invented(String user)
             => XMPPCredentials.Decoy(user, ServerSecret);
@@ -280,9 +280,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
         /// not done". Both halves were wrong. Section 7 of RFC 5802 is the
         /// formal syntax, and the RFC as a whole recommends nothing of the
         /// sort; on the contrary it lists an <c>unknown-user</c> as an error
-        /// value. The recommendation stands in <b>RFC 6120, section 13.11</b>
-        /// ("Directory Harvesting"): "not reveal whether or not an account
-        /// exists at a server when an entity attempts to authenticate".
+        /// value. What is asked for stands in <b>RFC 6120, section 6.5.10</b>:
+        /// "in order to discourage directory harvest attacks, no differentiation
+        /// is made between incorrect credentials and a nonexistent username".
         ///
         /// An immediate failure gave that away regardless of the error word -
         /// the information sat in the course of events: one round instead of

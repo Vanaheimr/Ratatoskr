@@ -128,8 +128,8 @@ jobs:
 
       # The same set the gate runs, and the same numbers it owes:
       #
-      #   windows-latest       1487 tests, 1484 passed, 3 skipped
-      #   debian-13-container  1487 tests, 1486 passed, 1 skipped
+      #   windows-latest       1503 tests, 1500 passed, 3 skipped
+      #   debian-13-container  1503 tests, 1502 passed, 1 skipped
       #
       # Measured on 28 Dec 2026, as in the gate, and dated there for the same
       # reason.

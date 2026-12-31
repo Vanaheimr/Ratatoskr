@@ -192,7 +192,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         /// <summary>
         /// The key the invented credentials of unknown accounts arise from
-        /// (RFC 6120, section 13.11).
+        /// (RFC 6120, section 6.5.10).
         /// </summary>
         /// <remarks>
         /// One per server, from the random generator. It must not be guessable:
@@ -209,6 +209,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// still gets a fresh key: it has no restart to survive.
         /// </remarks>
         private readonly Byte[] _decoySecret;
+
+        /// <summary>
+        /// How many accounts there are per iteration count, and which count is
+        /// the usual one - see <see cref="UsualIterationCount"/>. Guarded by
+        /// <see cref="_lock"/>.
+        /// </summary>
+        private readonly Dictionary<Int32, Int32> _iterationCounts = [];
+
+        private Int32 _usualIterationCount = XMPPCredentials.DefaultIterationCount;
+
+        private readonly AuthenticationThrottle _authenticationThrottle = new();
 
         private Int32 _connectionCounter;
 
@@ -906,7 +917,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             foreach (var account in _accountStore.Load())
             {
                 account.OnChanged        = _accountStore.Save;
-                _accounts[account.BareJid] = account;
+                KeepWithoutLock(account);
             }
 
             // Built without a port and never started: it accepts nothing of its
@@ -1024,7 +1035,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                           };
 
             lock (_lock)
-                _accounts[account.BareJid] = account;
+                KeepWithoutLock(account);
 
             _accountStore.Save(account);
 
@@ -1059,12 +1070,77 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             lock (_lock)
             {
                 if (_accounts.Remove(bareJid, out var account))
+                {
                     account.OnChanged = null;
+                    CountIterationsWithoutLock(account, -1);
+                }
             }
 
             _accountStore.Delete(bareJid);
 
         }
+
+        /// <summary>
+        /// Puts an account into the table, in place of one of the same name if
+        /// there is one.
+        /// </summary>
+        private void KeepWithoutLock(XMPPAccount account)
+        {
+
+            if (_accounts.TryGetValue(account.BareJid, out var replaced))
+                CountIterationsWithoutLock(replaced, -1);
+
+            _accounts[account.BareJid] = account;
+
+            CountIterationsWithoutLock(account, +1);
+
+        }
+
+        private void CountIterationsWithoutLock(XMPPAccount account, Int32 change)
+        {
+
+            var iterations = account.Credentials.IterationCount;
+            var accounts   = _iterationCounts.GetValueOrDefault(iterations) + change;
+
+            if (accounts > 0)
+                _iterationCounts[iterations] = accounts;
+            else
+                _iterationCounts.Remove(iterations);
+
+            _usualIterationCount = _iterationCounts.Count == 0
+                                       ? XMPPCredentials.DefaultIterationCount
+                                       : _iterationCounts.OrderByDescending(entry => entry.Value).
+                                                          ThenByDescending (entry => entry.Key).
+                                                          First().Key;
+
+        }
+
+        /// <summary>
+        /// The iteration count most accounts here were derived with - and the
+        /// one an account that does not exist claims to have.
+        /// </summary>
+        /// <remarks>
+        /// It stands openly in the server-first-message, and with PLAIN it is
+        /// how long the answer takes. A fixed value would therefore sort the
+        /// names as soon as an operator follows the advice at
+        /// <see cref="XMPPCredentials.DefaultIterationCount"/> and derives with
+        /// more.
+        ///
+        /// Where the accounts differ among each other, one count cannot stand
+        /// for all of them: a name with an unusual one is then recognisable as
+        /// existing. That ends with the last account that still has the old
+        /// count.
+        /// </remarks>
+        internal Int32 UsualIterationCount
+        {
+            get { lock (_lock) return _usualIterationCount; }
+        }
+
+        /// <summary>
+        /// The invented credentials of a name without an account.
+        /// </summary>
+        private XMPPCredentials DecoyFor(String user)
+            => XMPPCredentials.Decoy(user, _decoySecret, UsualIterationCount);
 
         #endregion
 
@@ -2428,11 +2504,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// ended. Zero means: as many as the peer likes.
         /// </summary>
         /// <remarks>
-        /// RFC 6120, section 13.12 lists this among the measures against denial
-        /// of service, and there was none at all: a stream could carry
-        /// <c>&lt;auth/&gt;</c> after <c>&lt;auth/&gt;</c> without limit, so a
-        /// password could be guessed at the speed of the network on a single
-        /// connection.
+        /// RFC 6120, section 6.4.5 asks for "a configurable but reasonable
+        /// number of retries (at least 2 and no more than 5)", and there was no
+        /// limit at all: <c>&lt;auth/&gt;</c> could follow
+        /// <c>&lt;auth/&gt;</c> for as long as the peer liked, so a password
+        /// could be guessed at the speed of the network on a single connection.
         ///
         /// <b>Per stream, deliberately, and not per account.</b> A counter on
         /// the account is a lock that a stranger can turn - fail often enough
@@ -2445,6 +2521,112 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// and asks the human being again.
         /// </remarks>
         public Int32 MaxAuthenticationFailuresPerStream { get; set; } = 5;
+
+        /// <summary>
+        /// How many wrong passwords an address may send within
+        /// <see cref="AuthenticationFailureWindow"/> before nothing from it is
+        /// checked any more. Zero means: as many as it likes.
+        /// </summary>
+        /// <remarks>
+        /// The limit per stream alone costs a guesser a new connection for every
+        /// five tries, and nothing kept them from opening it.
+        ///
+        /// Whoever is over the limit gets
+        /// <c>&lt;temporary-auth-failure/&gt;</c> (RFC 6120, section 6.5.11:
+        /// "advisable for the initiating entity to try again later"), and gets
+        /// it <b>before</b> the password is looked at: a right one is refused
+        /// like a wrong one, otherwise the guessing would simply go on. A client
+        /// with the right password tries again and gets in when the window is
+        /// over.
+        ///
+        /// A successful login does not set the count back. Otherwise one account
+        /// of one's own would be enough to go on guessing at the others.
+        ///
+        /// Thirty, because behind one address there may be a whole office, and
+        /// because a client that tries three mechanisms in turn fails three
+        /// times over a single mistyped password.
+        ///
+        /// Tries that are being checked at the same moment are not yet counted,
+        /// so a few more than the limit can get through - as many as the machine
+        /// checks side by side.
+        /// </remarks>
+        public Int32 MaxAuthenticationFailuresPerAddress { get; set; } = 30;
+
+        /// <summary>
+        /// The span of time <see cref="MaxAuthenticationFailuresPerAddress"/>
+        /// refers to. It begins with the first wrong password.
+        /// </summary>
+        public TimeSpan AuthenticationFailureWindow { get; set; } = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// The address the wrong passwords of a session are counted against, or
+        /// null to count them against none.
+        /// </summary>
+        /// <remarks>
+        /// By default the address of the connection - except when it is this
+        /// machine itself. That is what every client looks like behind a reverse
+        /// proxy on the same host, and counting there would let a single guesser
+        /// shut everybody out.
+        ///
+        /// <b>Behind a proxy there is therefore no limit until this is set</b>,
+        /// and behind a proxy on another host it has to be set, because all
+        /// clients then share the proxy's address. The proxy says in a header
+        /// who is asking, and
+        /// <see cref="WebSocketServerConnection.HTTPRequest"/> of
+        /// <see cref="XMPPSession.Connection"/> carries it. Which header, and
+        /// whether it can be believed, only the operator knows: without a proxy
+        /// that overwrites it, a client writes into it whatever it likes.
+        /// </remarks>
+        public Func<XMPPSession, IPAddress?> AddressOfClient { get; set; }
+            = session => {
+
+                  var address = session.Connection.RemoteSocket.IPAddress.ToDotNet();
+
+                  return IPAddress.IsLoopback(address)
+                             ? null
+                             : address;
+
+              };
+
+        /// <summary>
+        /// Has the address behind this session sent too many wrong passwords?
+        /// </summary>
+        private Boolean IsShutOut(XMPPSession session)
+
+            => MaxAuthenticationFailuresPerAddress > 0          &&
+               AddressOfClient(session) is IPAddress address    &&
+               _authenticationThrottle.IsExhausted(address,
+                                                   MaxAuthenticationFailuresPerAddress,
+                                                   AuthenticationFailureWindow);
+
+        /// <summary>
+        /// Refuses a login whose password was wrong, or whose account does not
+        /// exist - the two are one case here, and have to be.
+        /// </summary>
+        /// <remarks>
+        /// Counted before the answer goes out: whoever waits for it before
+        /// trying again always meets the full count.
+        /// </remarks>
+        private async Task RefuseWrongPasswordAsync(XMPPSession session)
+        {
+
+            if (MaxAuthenticationFailuresPerAddress > 0 &&
+                AddressOfClient(session) is IPAddress address)
+            {
+
+                var failures = _authenticationThrottle.RecordFailure(address, AuthenticationFailureWindow);
+
+                // Once per window and not once per try: the log is not to be
+                // something a stranger can fill.
+                if (failures == MaxAuthenticationFailuresPerAddress)
+                    Logger?.LogWarning("{Failures} wrong passwords from {Address}: no login from there is checked until {Window} after the first of them",
+                                       failures, address, AuthenticationFailureWindow);
+
+            }
+
+            await RefuseAuthenticationAsync(session, "not-authorized");
+
+        }
 
         /// <summary>
         /// Refuses an authentication attempt - and ends the stream once there
@@ -2819,11 +3001,21 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             }
             catch { /* unreadable -> fails below */ }
 
-            var account = GetAccount($"{user}@{Domain}");
-
-            if (account is null || !account.Credentials.Verify(password))
+            if (IsShutOut(session))
             {
-                await RefuseAuthenticationAsync(session, "not-authorized");
+                await RefuseAuthenticationAsync(session, "temporary-auth-failure");
+                return;
+            }
+
+            var account      = GetAccount($"{user}@{Domain}");
+            var credentials  = account?.Credentials ?? DecoyFor(user);
+
+            // Verified first and asked for the account afterwards: the
+            // derivation is what takes the time here, and left out for a name
+            // without an account it would tell the two apart by the clock.
+            if (!credentials.Verify(password) || account is null)
+            {
+                await RefuseWrongPasswordAsync(session);
                 return;
             }
 
@@ -2971,7 +3163,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             var exchange = SCRAMExchange.Begin(payload,
                                                mechanism,
                                                user => GetAccount($"{user}@{Domain}"),
-                                               user => XMPPCredentials.Decoy(user, _decoySecret),
+                                               DecoyFor,
                                                announced,
                                                ChannelBindingData);
 
@@ -3060,11 +3252,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 return;
             }
 
+            if (IsShutOut(session))
+            {
+                await RefuseAuthenticationAsync(session, "temporary-auth-failure");
+                return;
+            }
+
             var serverFinal = exchange.Complete(payload);
 
             if (serverFinal is null)
             {
-                await RefuseAuthenticationAsync(session, "not-authorized");
+                await RefuseWrongPasswordAsync(session);
                 return;
             }
 

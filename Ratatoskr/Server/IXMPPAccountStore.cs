@@ -59,7 +59,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// to outlive the process for the same reason the accounts do. The
         /// decoy salt of a name without an account is derived from this key so
         /// that an unknown name looks exactly like a known one (RFC 6120,
-        /// section 13.11). A key drawn afresh at every start makes the invented
+        /// section 6.5.10). A key drawn afresh at every start makes the invented
         /// salts change across a restart while the real ones stand - and
         /// whoever asks for the same name before and after reads the
         /// difference, which is the one question the decoy exists to leave

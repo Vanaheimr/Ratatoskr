@@ -33,7 +33,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// <c>temporary-auth-failure</c>, which is no verdict on the password.
         /// </summary>
         /// <remarks>
-        /// RFC 6120, section 6.5.10: "it is advisable for the initiating entity to
+        /// RFC 6120, section 6.5.11: "it is advisable for the initiating entity to
         /// try again later". This is what a server says whose user database is not
         /// back yet, and it is therefore tried again like a connection that failed.
         /// </remarks>

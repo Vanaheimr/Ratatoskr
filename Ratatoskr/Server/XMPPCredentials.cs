@@ -164,17 +164,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         #endregion
 
-        #region Decoy(user, secret)
+        #region Decoy(user, secret, iterationCount = DefaultIterationCount)
 
         /// <summary>
         /// Invented credentials for an account that does not exist - so that an
         /// unknown user name looks just like a known one (RFC 6120,
-        /// section 13.11).
+        /// section 6.5.10).
         /// </summary>
         /// <remarks>
-        /// "Not reveal whether or not an account exists at a server when an
-        /// entity attempts to authenticate" - with SCRAM the same error does not
-        /// suffice for that. Whoever refuses an unknown account right away
+        /// RFC 6120, section 6.5.10: "in order to discourage directory harvest
+        /// attacks, no differentiation is made between incorrect credentials and
+        /// a nonexistent username" - with SCRAM the same error does not suffice
+        /// for that. Whoever refuses an unknown account right away
         /// answers the first message with a failure and that of an existing
         /// account with a challenge; the information then sits in the
         /// <b>sequence</b> and not in the error word.
@@ -184,21 +185,27 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// fixed. It therefore arises from the user name and a server key - a
         /// different one for every name, always the same one for the same name,
         /// and none of them predictable without knowing the key. Exactly for
-        /// that reason the iteration count is the ordinary one too: a differing
-        /// one would again be a distinguishing mark.
+        /// that reason the iteration count has to be the one the real accounts
+        /// have: a differing one would again be a distinguishing mark.
         ///
         /// The keys arise the same way and fit no password. The exchange thus
         /// runs to its end and fails where it fails with a wrong password too -
         /// at the proof.
         ///
-        /// <b>What this does not achieve:</b> across a restart the invented
-        /// salts change, the real ones do not. Whoever tries the same name
-        /// before and after sees the difference. A lasting server key would
-        /// belong in the account store and is not part of this step.
+        /// With PLAIN it is the running time that would tell the two apart, and
+        /// these credentials serve there as well: <see cref="Verify"/> derives
+        /// with them as it does with real ones.
+        ///
+        /// The key has to outlive the process, otherwise the invented salts
+        /// change across a restart and the real ones do not - see
+        /// <see cref="IXMPPAccountStore.LoadDecoySecret"/>.
         /// </remarks>
         /// <param name="user">The user name from the client-first-message.</param>
         /// <param name="secret">The server key that is derived from.</param>
-        public static XMPPCredentials Decoy(String user, Byte[] secret)
+        /// <param name="iterationCount">The iteration count to claim: that of the real accounts.</param>
+        public static XMPPCredentials Decoy(String  user,
+                                            Byte[]  secret,
+                                            Int32   iterationCount = DefaultIterationCount)
         {
 
             var keys = new Dictionary<SCRAMMechanism, SCRAMKeys>();
@@ -215,7 +222,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             }
 
             return new XMPPCredentials(Derived(secret, $"salt:{user}", SaltLength),
-                                       DefaultIterationCount,
+                                       iterationCount,
                                        keys);
 
         }
