@@ -153,6 +153,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// Whether the recipient has been <b>shown</b> to publish no OMEMO device:
     /// their server answered, and what it answered was that there is nothing.
     /// </param>
+    /// <param name="Legacy">
+    /// Whether a device of the recipient was written to in the older version of
+    /// OMEMO. Then what the message answers or corrects went out in the clear.
+    /// </param>
     /// <remarks>
     /// <see cref="Readable"/> is kept apart from an empty <see cref="Skipped"/>,
     /// and the difference is the one that matters to whoever wrote the message: one
@@ -185,7 +189,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     public sealed record OmemoSent(String?                            MessageId,
                                    IReadOnlyList<OmemoSkippedDevice>  Skipped,
                                    Boolean                            Readable,
-                                   Boolean                            NoOmemoThere = false);
+                                   Boolean                            NoOmemoThere = false,
+                                   Boolean                            Legacy       = false);
 
     /// <summary>
     /// A decrypted message.
@@ -196,8 +201,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// <param name="IdentityCheck">Whether its key is new, known or a different one.</param>
     /// <param name="EnvelopeFrom">
     /// The sender <b>out of the encrypted envelope</b> - not the one from the
-    /// stanza.
+    /// stanza. Null where the version has no envelope.
     /// </param>
+    /// <param name="Protocol">Which version of OMEMO it came in.</param>
     /// <remarks>
     /// Keeping the two senders apart is the point of the affix from XEP-0420: the
     /// outer one can be changed by anybody, the inner one cannot. They are compared
@@ -208,7 +214,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                         UInt32                   SenderDeviceId,
                                         OmemoTrust               Trust,
                                         OmemoIdentityCheck       IdentityCheck,
-                                        JID?                     EnvelopeFrom);
+                                        JID?                     EnvelopeFrom,
+                                        OmemoProtocol?           Protocol = null)
+    {
+
+        /// <summary>
+        /// Whether it came in the older version of OMEMO. Then only the text was
+        /// encrypted, and no sender is named inside.
+        /// </summary>
+        public Boolean IsLegacy
+            => ReferenceEquals(Protocol, OmemoProtocol.Legacy);
+
+    }
 
     /// <summary>
     /// Brings together what the stages before have built: key material, X3DH,
@@ -254,6 +271,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         private readonly Func<JID, Task<(OmemoDeviceList? List, PepLookup Lookup)>>      _fetchDeviceList;
         private readonly Func<JID, UInt32, Task<(OmemoBundle? Bundle, PepLookup Lookup)>> _fetchBundle;
         private readonly ILogger?                                   _logger;
+
+        /// <summary>
+        /// The manager of the same device for the other version of OMEMO.
+        /// </summary>
+        private          OmemoManager?                              _otherVersion;
         private readonly Lock                                       _lock = new();
 
         /// <summary>
@@ -341,6 +363,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public String Fingerprint => Identity.Fingerprint;
 
         /// <summary>
+        /// The version of OMEMO this manager speaks.
+        /// </summary>
+        public OmemoProtocol Protocol { get; }
+
+        /// <summary>
         /// Is anything written to a device nobody has decided about yet?
         /// </summary>
         /// <remarks>
@@ -394,8 +421,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                             JID                                                               ownBareJid,
                             Func<JID, Task<(OmemoDeviceList? List, PepLookup Lookup)>>        fetchDeviceList,
                             Func<JID, UInt32, Task<(OmemoBundle? Bundle, PepLookup Lookup)>>  fetchBundle,
-                            ILogger?                                                          logger = null)
+                            ILogger?                                                          logger        = null,
+                            OmemoProtocol?                                                    protocol      = null,
+                            OmemoManager?                                                     otherVersion  = null)
         {
+
+            Protocol          = protocol ?? OmemoProtocol.Omemo2;
+
+            if (otherVersion is not null)
+            {
+                _otherVersion               = otherVersion;
+                otherVersion._otherVersion  = this;
+            }
 
             _store            = store;
             _ownBareJid       = ownBareJid;
@@ -403,7 +440,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             _fetchBundle      = fetchBundle;
             _logger           = logger;
 
-            Identity          = store.LoadOrCreateIdentity();
+            Identity          = store.LoadOrCreateIdentity(Protocol, otherVersion?.Identity);
 
             // The rotation was buildable all along - RotateSignedPreKey with its
             // superseded key has been there - and never happened, because nothing
@@ -468,18 +505,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// Encrypts a content for all devices of the recipients and one's own
         /// further ones.
         /// </summary>
-        public async Task<OmemoEncryptionResult> EncryptAsync(IEnumerable<JID>         recipients,
-                                                              IReadOnlyList<XElement>  content)
+        /// <param name="reached">
+        /// The devices that have a key already, because they were written to in the
+        /// other version. They are left out here and not reported.
+        /// </param>
+        public async Task<OmemoEncryptionResult> EncryptAsync(IEnumerable<JID>                                   recipients,
+                                                              IReadOnlyList<XElement>                            content,
+                                                              IReadOnlyDictionary<JID, IReadOnlyList<OmemoKey>>?  reached = null)
         {
 
-            // The envelope per XEP-0420 - with one's own sender in it, so that the
-            // message cannot be passed on under a foreign name.
-            var envelope = new SceEnvelope(content,
-                                         From: _ownBareJid.ToString(),
-                                         Time: DateTimeOffset.UtcNow).ToXml();
-
-            var payload = OmemoPayloadCipher.Encrypt(
-                               System.Text.Encoding.UTF8.GetBytes(envelope.ToString(SaveOptions.DisableFormatting)));
+            var (keyMaterial, payload, iv) = Protocol.Encrypt(content, _ownBareJid);
 
             // No comparer any more: the JID brings its own, and it is the right
             // one - which the OrdinalIgnoreCase here was not, over a full address.
@@ -526,7 +561,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         jid == _ownBareJid)
                         continue;
 
-                    var (entry, reason) = await EncryptForAsync(jid, device.Id, payload.KeyAndHmac);
+                    if (reached?.GetValueOrDefault(jid)?.Any(key => key.DeviceId == device.Id) == true)
+                        continue;
+
+                    var (entry, reason) = await EncryptForAsync(jid, device.Id, keyMaterial);
 
                     if (entry is not null)
                         forThisJid.Add(entry);
@@ -541,7 +579,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             }
 
             return new OmemoEncryptionResult(
-                       new OmemoEncryptedElement(Identity.DeviceId, keys, payload.Ciphertext),
+                       new OmemoEncryptedElement(Identity.DeviceId, keys, payload, iv),
                        skipped);
 
         }
@@ -572,7 +610,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                                                                     Byte[]  keyAndHmac)
         {
 
-            var trust = _store.TrustOf(jid.ToString(), deviceId);
+            var trust = TrustOf(jid, deviceId);
 
             if (trust == OmemoTrust.Distrusted)
                 return (null, "expressly refused");
@@ -592,8 +630,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 if (stored is not null)
                 {
 
-                    var ratchet   = DoubleRatchet.Import(stored.Ratchet);
-                    var message = OmemoWireFormat.Encode(ratchet.Encrypt(keyAndHmac, stored.AssociatedData));
+                    var ratchet   = DoubleRatchet.Import(stored.Ratchet, Protocol);
+                    var message = Protocol.Encode(ratchet.Encrypt(keyAndHmac, Protocol.AssociatedDataFor(stored, Sending: true)));
 
                     _store.SaveSession(jid.ToString(), deviceId,
                                        stored with { Ratchet = ratchet.Export() });
@@ -603,7 +641,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     // arrived is not known from here, and without the exchange
                     // this one is unreadable where it did not.
                     return stored.Origin is { BegunHere: true, Answered: false } origin
-                               ? (new OmemoKey(deviceId, ExchangeAround(origin, message).Encode(), true), null)
+                               ? (new OmemoKey(deviceId, Protocol.EncodeExchange(ExchangeAround(origin, message)), true), null)
                                : (new OmemoKey(deviceId, message, false), null);
 
                 }
@@ -622,16 +660,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                 // The identity key from the bundle is noted down before anything is
                 // computed with it: a change belongs reported, not used silently.
-                var check = _store.RecordIdentity(jid.ToString(), deviceId, bundle.IdentityKey);
+                var (check, _) = RecordIdentity(jid, deviceId, bundle.IdentityKey);
 
                 if (check == OmemoIdentityCheck.Changed)
                     return (null, "the identity key has changed");
 
-                if (!TrustNewDevicesBlindly && _store.TrustOf(jid.ToString(), deviceId) != OmemoTrust.Trusted)
+                if (!TrustNewDevicesBlindly && TrustOf(jid, deviceId) != OmemoTrust.Trusted)
                     return (null, "not confirmed");
 
                 var x3dh    = X3DH.Initiate(Identity, bundle);
-                var fresh     = DoubleRatchet.InitiateAsSender(x3dh.SharedSecret, bundle.SignedPreKey);
+                var fresh     = DoubleRatchet.InitiateAsSender(x3dh.SharedSecret, bundle.SignedPreKey, Protocol);
                 var content  = fresh.Encrypt(keyAndHmac, x3dh.AssociatedData);
 
                 var begun    = new OmemoSessionOrigin(BegunHere:       true,
@@ -641,7 +679,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                 _store.SaveSession(jid.ToString(), deviceId, new OmemoSessionState(fresh.Export(), x3dh.AssociatedData, begun));
 
-                return (new OmemoKey(deviceId, ExchangeAround(begun, OmemoWireFormat.Encode(content)).Encode(), true), null);
+                return (new OmemoKey(deviceId, Protocol.EncodeExchange(ExchangeAround(begun, Protocol.Encode(content))), true), null);
 
             }
             finally
@@ -709,11 +747,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     return null;
                 }
 
-                var raw = OmemoPayloadCipher.Decrypt(element.Payload, plaintext);
-
-                if (!SceEnvelope.TryRead(XElement.Parse(System.Text.Encoding.UTF8.GetString(raw)),
-                                         out var envelope,
-                                         senderBareJid))
+                if (Protocol.Decrypt(element, plaintext, senderBareJid) is not { } read)
                 {
                     _logger?.LogWarning("OMEMO: the envelope from {Jid} names another sender", jid);
                     return null;
@@ -724,11 +758,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // has read it.
                 Announce(empty, jid);
 
-                return new OmemoDecrypted(envelope!.Content,
+                return new OmemoDecrypted(read.Content,
                                           element.SenderDeviceId,
-                                          _store.TrustOf(jid.ToString(), element.SenderDeviceId),
+                                          TrustOf(jid, element.SenderDeviceId),
                                           check,
-                                          JID.TryParse(envelope.From));
+                                          read.From,
+                                          Protocol);
 
             }
             catch (Exception e)
@@ -770,7 +805,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 }
 
                 var sessions  = stored.All();
-                var message   = OmemoWireFormat.Decode(entry.Data);
+                var message   = Protocol.Decode(entry.Data);
 
                 // Nothing in the message says which session it belongs to. The one
                 // in front is right almost always; the earlier ones are asked only
@@ -824,12 +859,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// can write in this session. What cannot be read throws, and then there is
         /// nothing to store - neither the step of the ratchet nor the answer.
         /// </remarks>
-        private static (Byte[] Plaintext, OmemoSessionState Session, Boolean HeartbeatDue) ReadIn(OmemoSessionState  session,
-                                                                                                  RatchetMessage     message)
+        private (Byte[] Plaintext, OmemoSessionState Session, Boolean HeartbeatDue) ReadIn(OmemoSessionState  session,
+                                                                                           RatchetMessage     message)
         {
 
-            var ratchet    = DoubleRatchet.Import(session.Ratchet);
-            var plaintext  = ratchet.Decrypt(message, session.AssociatedData);
+            var ratchet    = DoubleRatchet.Import(session.Ratchet, Protocol);
+            var plaintext  = ratchet.Decrypt(message, Protocol.AssociatedDataFor(session, Sending: false));
             var state      = ratchet.Export();
 
             return (plaintext,
@@ -902,11 +937,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             // Without anybody to send it, it would be a gap in the numbering.
             if (OnEmptyMessage is null ||
-                _store.TrustOf(jid.ToString(), deviceId) == OmemoTrust.Distrusted)
+                TrustOf(jid, deviceId) == OmemoTrust.Distrusted)
                 return (session, null);
 
-            var ratchet  = DoubleRatchet.Import(session.Ratchet);
-            var message  = OmemoWireFormat.Encode(ratchet.Encrypt(new Byte[32], session.AssociatedData));
+            var (keyMaterial, iv)  = Protocol.Empty();
+            var ratchet            = DoubleRatchet.Import(session.Ratchet, Protocol);
+            var message            = Protocol.Encode(ratchet.Encrypt(keyMaterial, Protocol.AssociatedDataFor(session, Sending: true)));
 
             return (session with { Ratchet = ratchet.Export() },
                     new OmemoEncryptedElement(
@@ -914,7 +950,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                         new Dictionary<JID, IReadOnlyList<OmemoKey>> {
                             [jid] = [new OmemoKey(deviceId, message, IsKeyExchange: false)]
                         },
-                        Payload: null));
+                        Payload: null,
+                        IV:      iv));
 
         }
 
@@ -993,7 +1030,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 return null;
 
             var sessions  = stored.All();
-            var message   = OmemoWireFormat.Decode(exchange.Message);
+            var message   = Protocol.Decode(exchange.Message);
 
             for (var i = 0; i < sessions.Count; i++)
             {
@@ -1067,7 +1104,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             JID jid, UInt32 deviceId, OmemoKey entry)
         {
 
-            var exchange = OmemoKeyExchange.Decode(entry.Data);
+            var exchange = Protocol.DecodeExchange(entry.Data);
 
             var gate = SessionGate(jid, deviceId);
             await gate.WaitAsync();
@@ -1079,7 +1116,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // and the message is not accepted - from outside a newly set-up device
                 // cannot be told apart from an attacker, and that is not a decision a
                 // program can make.
-                var check = _store.RecordIdentity(jid.ToString(), deviceId, exchange.IdentityKey);
+                var (check, onFile) = RecordIdentity(jid, deviceId, exchange.IdentityKey);
 
                 if (check == OmemoIdentityCheck.Changed)
                 {
@@ -1096,13 +1133,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     // and the session gate is not the place to wait for that. The
                     // discarded task cannot fault - the invoker catches and logs
                     // every handler itself.
-                    if (_store.KnownDevice(jid.ToString(), deviceId) is OmemoDeviceRecord onFile)
+                    if (onFile is not null)
                         _ = OnIdentityChanged.InvokeAllAsync(
                                 handler => handler(Timestamp.Now,
                                                    this,
                                                    new OmemoIdentityChanged(jid.Bare,
                                                                             deviceId,
-                                                                            onFile.IdentityKey,
+                                                                            onFile,
                                                                             exchange.IdentityKey),
                                                    CancellationToken.None),
                                 _logger);
@@ -1123,8 +1160,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // The one the message names, and not simply the current one: it is
                 // the sender's first ratchet key as well as a part of the key
                 // agreement. Accept has just found it, so it is there.
-                var ratchet   = DoubleRatchet.InitiateAsReceiver(x3dh.SharedSecret, Identity.SignedPreKeyFor(exchange.SignedPreKeyId)!);
-                var plaintext  = ratchet.Decrypt(OmemoWireFormat.Decode(exchange.Message), x3dh.AssociatedData);
+                var ratchet   = DoubleRatchet.InitiateAsReceiver(x3dh.SharedSecret, Identity.SignedPreKeyFor(exchange.SignedPreKeyId)!, Protocol);
+                var plaintext  = ratchet.Decrypt(Protocol.Decode(exchange.Message), x3dh.AssociatedData);
 
                 // The new session takes the place of the one that was there, as
                 // section 5.6 has it - and the one that was there stays readable.
@@ -1187,6 +1224,58 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
         #endregion
 
+        #region (private) TrustOf(jid, deviceId) / RecordIdentity(jid, deviceId, identityKey)
+
+        /// <summary>
+        /// How a device is classified. Where nothing was decided in this version,
+        /// what was decided in the other one holds.
+        /// </summary>
+        private OmemoTrust TrustOf(JID jid, UInt32 deviceId)
+        {
+
+            var own    = _store.TrustOf(jid.ToString(), deviceId);
+            var other  = _otherVersion?._store.TrustOf(jid.ToString(), deviceId) ?? OmemoTrust.Undecided;
+
+            return other == OmemoTrust.Distrusted || own == OmemoTrust.Undecided
+                       ? other
+                       : own;
+
+        }
+
+        /// <summary>
+        /// Notes down the identity key of a device and says whether it is the one
+        /// that was there before - in either version.
+        /// </summary>
+        /// <returns>
+        /// The comparison, and the key on file when it is another one.
+        /// </returns>
+        /// <remarks>
+        /// <b>A device has one identity key, whichever version it is written to
+        /// in.</b> Without asking the other version, a key that was refused there as
+        /// a changed one would have been a new and welcome one here - and somebody
+        /// pushing in between would only have had to offer the older version.
+        /// </remarks>
+        private (OmemoIdentityCheck Check, Byte[]? OnFile) RecordIdentity(JID jid, UInt32 deviceId, Byte[] identityKey)
+        {
+
+            if (_otherVersion is OmemoManager other &&
+                other._store.KnownDevice(jid.ToString(), deviceId) is OmemoDeviceRecord there &&
+                !other.Protocol.KeyForAgreement(there.IdentityKey).SequenceEqual(Protocol.KeyForAgreement(identityKey)))
+            {
+                return (OmemoIdentityCheck.Changed, there.IdentityKey);
+            }
+
+            var check = _store.RecordIdentity(jid.ToString(), deviceId, identityKey);
+
+            return (check,
+                    check == OmemoIdentityCheck.Changed
+                        ? _store.KnownDevice(jid.ToString(), deviceId)?.IdentityKey
+                        : null);
+
+        }
+
+        #endregion
+
         #region Fingerprints and trust
 
         /// <summary>
@@ -1236,6 +1325,47 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             => Skipped.Any(device => device.NoOmemoThere &&
                                      device.Jid.Bare == Recipient.Bare);
+
+        /// <summary>
+        /// Who could not be written to after both versions were tried.
+        /// </summary>
+        /// <param name="Newer">What the newer version said.</param>
+        /// <param name="Older">What the older one said.</param>
+        /// <remarks>
+        /// <b>"Does no OMEMO" holds only when both servers' answers say so.</b> It is
+        /// what a message in the clear hangs on. An answer about one version and
+        /// silence about the other is silence.
+        /// </remarks>
+        internal static IReadOnlyList<OmemoSkippedDevice> SkippedInBoth(OmemoEncryptionResult  Newer,
+                                                                        OmemoEncryptionResult  Older)
+        {
+
+            Boolean Reached(OmemoSkippedDevice device)
+                => Newer.Element.KeyFor(device.Jid, device.DeviceId) is not null ||
+                   Older.Element.KeyFor(device.Jid, device.DeviceId) is not null;
+
+            var skipped = new List<OmemoSkippedDevice>();
+
+            foreach (var account in Newer.Skipped.Concat(Older.Skipped).GroupBy(device => device.Jid.Bare))
+            {
+
+                var accounts = account.Where(device => device.DeviceId == 0).ToList();
+
+                // An answer that there is nothing says something only when it came
+                // for both. Silence is reported either way.
+                skipped.AddRange(accounts.Where(device => !device.NoOmemoThere).Take(1));
+
+                if (accounts.Count(device => device.NoOmemoThere) == 2)
+                    skipped.Add(accounts[0]);
+
+                skipped.AddRange(account.Where     (device => device.DeviceId != 0 && !Reached(device)).
+                                         DistinctBy(device => device.DeviceId));
+
+            }
+
+            return skipped;
+
+        }
 
     }
 

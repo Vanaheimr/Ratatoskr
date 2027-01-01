@@ -324,6 +324,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// section 8.2.4).
         /// </remarks>
         public static String KeepAllIq(String id, String node)
+            => OpenIq(id, node, keepAll: true);
+
+        /// <summary>
+        /// Lets everybody read a node that is there already, and keeps all of its
+        /// entries if that is asked for.
+        /// </summary>
+        public static String OpenIq(String id, String node, Boolean keepAll = false)
             => $"<iq type='set' id='{XmlEscaping.Escape(id)}'>" +
                $"<pubsub xmlns='{PubSubBuilder.OwnerNamespace}'>" +
                $"<configure node='{XmlEscaping.Escape(node)}'>" +
@@ -331,7 +338,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                "<field var='FORM_TYPE' type='hidden'>" +
                $"<value>{PubSubNodeConfiguration.FormType}</value></field>" +
                $"<field var='{PubSubNodeConfiguration.AccessModelVariable}'><value>open</value></field>" +
-               $"<field var='{PubSubNodeConfiguration.MaxItemsVariable}'><value>{PubSubNodeConfiguration.MaxItemsMax}</value></field>" +
+               (keepAll
+                    ? $"<field var='{PubSubNodeConfiguration.MaxItemsVariable}'><value>{PubSubNodeConfiguration.MaxItemsMax}</value></field>"
+                    : "") +
                "</x></configure></pubsub></iq>";
 
         /// <summary>

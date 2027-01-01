@@ -2013,6 +2013,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // XEP-0030: Service Discovery
             Disco = new DiscoManager(xml => SendAsync(xml), BareJid.ToString(), CreateLogger<DiscoManager>());
 
+            AnnounceInterestInLegacyOmemo();
+
             // XEP-0163, section 4.2: which PEP nodes a contact's server pushes to
             // this account is decided by this account's own caps, so that is where
             // the PubSub side has to ask whether a report was wanted. Read through
@@ -4791,7 +4793,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             try
             {
+
                 await KnownOmemoDeviceListAsync(bareJid, ct);
+
+                if (LegacyOmemo is not null)
+                    await KnownLegacyOmemoDeviceListAsync(bareJid, ct);
+
             }
             catch (Exception e)
             {
@@ -4878,7 +4885,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// </returns>
         private async Task<(XElement? Content, PepLookup Lookup)> FetchPepAsync(JID                bareJid,
                                                                                 string             node,
-                                                                                string             itemId,
+                                                                                string?            itemId,
                                                                                 CancellationToken  ct)
         {
 
@@ -4893,7 +4900,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             var content  = response!.Child(OmemoPep.PubSubNamespace, "pubsub")
                                    ?.Child(OmemoPep.PubSubNamespace, "items")
-                                   ?.Elements().FirstOrDefault(e => e.Name.LocalName == "item")
+                                   ?.Elements().LastOrDefault(e => e.Name.LocalName == "item")
                                    ?.Elements().FirstOrDefault();
 
             // A result with nothing in it is an answer all the same: the node holds
@@ -4979,6 +4986,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             if (items?.Attr("node") == UserAvatar.MetadataNode)
             {
                 await ProcessAvatarEventAsync(items, from);
+                return;
+            }
+
+            if (items?.Attr("node") == LegacyOmemoPep.DevicesNode)
+            {
+                await ProcessLegacyOmemoDevicesAsync(items, JID.Parse(JID.BareTextOf(from)));
                 return;
             }
 
@@ -5237,12 +5250,36 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// once, because the two came apart as soon as publishing became a thing
         /// that can fail by itself.
         /// </remarks>
-        public async Task<bool> EnableOmemoAsync(IOmemoStore store, CancellationToken ct = default)
+        public Task<bool> EnableOmemoAsync(IOmemoStore store, CancellationToken ct = default)
+            => EnableOmemoAsync(store, legacy: false, ct);
+
+        /// <summary>
+        /// XEP-0384: switches OMEMO on, and the older version with it if that is
+        /// asked for - see <see cref="LegacyOmemo"/>.
+        /// </summary>
+        /// <returns>
+        /// Whether the newer version was announced. For the older one ask
+        /// <see cref="LegacyOmemoAnnounced"/>: when that one fails, nothing about the
+        /// newer one is worse for it.
+        /// </returns>
+        public async Task<bool> EnableOmemoAsync(IOmemoStore        store,
+                                                 Boolean            legacy,
+                                                 CancellationToken  ct = default)
         {
 
-            UseOmemo(store);
+            UseOmemo(store, legacy);
 
-            return await AnnounceOmemoDeviceAsync(ct);
+            // Which device lists the server pushes here it reads from the presence
+            // (XEP-0163 with XEP-0115), and the last one did not ask for these yet.
+            if (LegacyOmemo is not null && !_lastPresence.AskedForLegacyOmemo)
+                await SendPresenceAsync(_lastPresence.Show, _lastPresence.Status);
+
+            var announced = await AnnounceOmemoDeviceAsync(ct);
+
+            if (LegacyOmemo is not null)
+                await AnnounceLegacyOmemoDeviceAsync(ct);
+
+            return announced;
 
         }
 
@@ -5263,19 +5300,60 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         ///
         /// Called a second time it does nothing - the keys in hand are kept.
         /// </remarks>
-        public void UseOmemo(IOmemoStore store)
+        /// <param name="store">Where keys and sessions are kept.</param>
+        /// <param name="legacy">
+        /// Whether the older version is spoken as well - see <see cref="LegacyOmemo"/>.
+        /// </param>
+        /// <exception cref="ArgumentException">
+        /// When the older version is asked for and the store has no place for it.
+        /// </exception>
+        public void UseOmemo(IOmemoStore store, Boolean legacy = false)
         {
 
-            if (Omemo is not null)
-                return;
+            if (legacy && store.Legacy is null)
+                throw new ArgumentException("This storage has no place for the older version of OMEMO.", nameof(store));
 
-            // Not on anybody's token: what is asked for here is asked for later, on
-            // account of a message, and has nothing to do with the switching-on.
-            Omemo = new OmemoManager(store,
-                                     BareJid,
-                                     jid => KnownOmemoDeviceListAsync(jid, CancellationToken.None),
-                                     (jid, device) => FetchOmemoBundleAsync(jid, device, CancellationToken.None),
-                                     _logger);
+            if (Omemo is null)
+            {
+
+                // Not on anybody's token: what is asked for here is asked for later,
+                // on account of a message, and has nothing to do with the
+                // switching-on.
+                Omemo = new OmemoManager(store,
+                                         BareJid,
+                                         jid => KnownOmemoDeviceListAsync(jid, CancellationToken.None),
+                                         (jid, device) => FetchOmemoBundleAsync(jid, device, CancellationToken.None),
+                                         _logger);
+
+                Listen(Omemo);
+
+                OmemoDeviceId = Omemo.Identity.DeviceId;
+
+            }
+
+            if (legacy && LegacyOmemo is null)
+            {
+
+                LegacyOmemo = new OmemoManager(store.Legacy!,
+                                               BareJid,
+                                               jid => KnownLegacyOmemoDeviceListAsync(jid, CancellationToken.None),
+                                               (jid, device) => FetchLegacyOmemoBundleAsync(jid, device, CancellationToken.None),
+                                               _logger,
+                                               OmemoProtocol.Legacy,
+                                               Omemo);
+
+                Listen(LegacyOmemo);
+                AnnounceInterestInLegacyOmemo();
+
+            }
+
+        }
+
+        /// <summary>
+        /// What an OMEMO manager wants sent, published or told.
+        /// </summary>
+        private void Listen(OmemoManager manager)
+        {
 
             // A prekey used up by an incoming key exchange has been replaced, and
             // what is published has to say so. Without this the bundle in the PEP
@@ -5296,7 +5374,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // being told - and this is the one failure that has no symptom on this
             // side. A lost connection needs no token here: the send throws or the
             // IQ times out, and both land in the catch below.
-            Omemo.OnBundleChanged += (timestamp, sender, cancellationToken) =>
+            manager.OnBundleChanged += (timestamp, sender, cancellationToken) =>
             {
 
                 _ = Task.Run(async () =>
@@ -5305,7 +5383,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     try
                     {
 
-                        if (!await PublishOwnOmemoBundleAsync(CancellationToken.None))
+                        if (!await PublishOwnOmemoBundleAsync(manager, CancellationToken.None))
                             _logger.LogWarning("OMEMO: the refilled bundle was not accepted by the server");
 
                     }
@@ -5324,7 +5402,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // when it fails, both as above: the message that has just been read does
             // not wait for it, and a lost one is made up for by the next thing
             // somebody writes.
-            Omemo.OnEmptyMessage += (timestamp, sender, to, message, cancellationToken) =>
+            manager.OnEmptyMessage += (timestamp, sender, to, message, cancellationToken) =>
             {
 
                 _ = Task.Run(async () =>
@@ -5332,7 +5410,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                     try
                     {
-                        await SendEmptyOmemoMessageAsync(to, message);
+                        await SendEmptyOmemoMessageAsync(to, manager.Protocol, message);
                     }
                     catch (Exception e)
                     {
@@ -5348,12 +5426,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // Straight on outwards. Nothing is decided here and nothing may be:
             // the two explanations for a changed key cannot be told apart by a
             // program, and this layer has no human being to ask.
-            Omemo.OnIdentityChanged += (timestamp, sender, change, cancellationToken)
+            manager.OnIdentityChanged += (timestamp, sender, change, cancellationToken)
                 => OnOmemoIdentityChanged.InvokeAllAsync(
                        handler => handler(timestamp, this, change, cancellationToken),
                        _logger);
-
-            OmemoDeviceId = Omemo.Identity.DeviceId;
 
         }
 
@@ -5370,10 +5446,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// device may be away by now, and from the outside this looks like a message
         /// not worth keeping.
         /// </remarks>
-        private Task SendEmptyOmemoMessageAsync(JID to, OmemoEncryptedElement message)
+        private Task SendEmptyOmemoMessageAsync(JID to, OmemoProtocol protocol, OmemoEncryptedElement message)
 
             => SendAsync($"<message to='{XmlEscaping.Escape(to.Bare.ToString())}' type='chat' id='{GenerateMessageId()}'>" +
-                         message.ToXml().ToString(SaveOptions.DisableFormatting) +
+                         protocol.ToXml(message).ToString(SaveOptions.DisableFormatting) +
                          "<store xmlns='urn:xmpp:hints'/></message>");
 
         private readonly SemaphoreSlim _publishingOmemoBundle = new(1, 1);
@@ -5387,14 +5463,19 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// a first message was waiting on the server - and the older of the two
         /// arriving last would leave the spent key on offer.
         /// </remarks>
-        private async Task<Boolean> PublishOwnOmemoBundleAsync(CancellationToken ct)
+        private async Task<Boolean> PublishOwnOmemoBundleAsync(OmemoManager manager, CancellationToken ct)
         {
 
             await _publishingOmemoBundle.WaitAsync(ct);
 
             try
             {
-                return await PublishOmemoBundleAsync(Omemo!.Identity.DeviceId, Omemo.Identity.Bundle(), ct);
+                return ReferenceEquals(manager, LegacyOmemo)
+                           ? await PublishOpenPepAsync(LegacyOmemoPep.BundleNode(manager.Identity.DeviceId),
+                                                       LegacyOmemoPep.ItemId,
+                                                       LegacyOmemoPep.ToXml(manager.Identity.Bundle()),
+                                                       ct)
+                           : await PublishOmemoBundleAsync(manager.Identity.DeviceId, manager.Identity.Bundle(), ct);
             }
             finally
             {
@@ -5451,7 +5532,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             if (!await PublishOmemoDeviceListAsync(extended, ct))
                 return false;
 
-            if (!await PublishOwnOmemoBundleAsync(ct))
+            if (!await PublishOwnOmemoBundleAsync(Omemo, ct))
                 return false;
 
             OmemoAnnounced = true;
@@ -5459,6 +5540,295 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             return true;
 
         }
+
+        #region The older OMEMO (eu.siacs.conversations.axolotl)
+
+        /// <summary>
+        /// The same device in the older version of OMEMO, or null when it is not
+        /// spoken.
+        /// </summary>
+        /// <remarks>
+        /// <b>Off unless asked for.</b> Conversations, Gajim and Dino speak nothing
+        /// else, so without it a contact using one of them is written to in the
+        /// clear. But it protects less: only the text is encrypted, and what a
+        /// message answers or corrects can be read on the way.
+        ///
+        /// A device that can read the newer version is never written to in this one.
+        /// It is for one-to-one chats; in a room only the newer version is used.
+        /// </remarks>
+        public OmemoManager? LegacyOmemo { get; private set; }
+
+        /// <summary>
+        /// The same as <see cref="OmemoDeviceLists"/>, for the older version.
+        /// </summary>
+        public OmemoDeviceLists LegacyOmemoDeviceLists { get; } = new();
+
+        /// <summary>
+        /// Does this device stand in the account's own device list of the older
+        /// version? See <see cref="OmemoAnnounced"/>.
+        /// </summary>
+        public Boolean LegacyOmemoAnnounced { get; private set; }
+
+        /// <summary>
+        /// Somebody else's server pushes their device list only to whoever has said
+        /// that they want it.
+        /// </summary>
+        private void AnnounceInterestInLegacyOmemo()
+        {
+
+            if (LegacyOmemo is not null && Disco?.LocalFeatures.Contains(LegacyOmemoInterest) == false)
+                Disco.LocalFeatures.Add(LegacyOmemoInterest);
+
+        }
+
+        private const String LegacyOmemoInterest = LegacyOmemoPep.DevicesNode + "+notify";
+
+        /// <summary>
+        /// The presence sent last, so that it can be sent again with other features
+        /// and say the same about the human being.
+        /// </summary>
+        private (String? Show, String? Status, Boolean AskedForLegacyOmemo) _lastPresence;
+
+        /// <summary>
+        /// Publishes to a node everybody may read, and opens it when it was there
+        /// before and was not open.
+        /// </summary>
+        private async Task<Boolean> PublishOpenPepAsync(String             node,
+                                                        String             itemId,
+                                                        XElement           payload,
+                                                        CancellationToken  ct)
+        {
+
+            var answer = await AskPepAsync(id => OmemoPep.PublishIq(id, node, itemId, payload), ct);
+
+            if (IsPreconditionNotMet(answer))
+            {
+
+                var opened = await AskPepAsync(id => OmemoPep.OpenIq(id, node), ct);
+
+                if (opened?.Attr("type") == "result")
+                    answer = await AskPepAsync(id => OmemoPep.PublishIq(id, node, itemId, payload), ct);
+
+            }
+
+            if (answer?.Attr("type") == "result")
+                return true;
+
+            _logger.LogWarning("PEP: {Node} was not published: {Reason}",
+                               node, answer is null ? "no answer" : DescribeRejection(answer));
+
+            return false;
+
+        }
+
+        /// <summary>
+        /// Somebody's device list of the older version.
+        /// </summary>
+        /// <returns>See <see cref="FetchOmemoDeviceListAsync"/>.</returns>
+        public async Task<(OmemoDeviceList? List, PepLookup Lookup)> FetchLegacyOmemoDeviceListAsync(JID                bareJid,
+                                                                                                     CancellationToken  ct = default)
+        {
+
+            var (content, lookup) = await FetchPepAsync(bareJid, LegacyOmemoPep.DevicesNode, null, ct);
+
+            if (content is null)
+                return (null, lookup);
+
+            if (LegacyOmemoPep.TryReadDeviceList(content, out var list))
+                return (list, PepLookup.Published);
+
+            _logger.LogWarning("OMEMO: what {Jid} publishes as a device list of the older version cannot be read", bareJid);
+
+            return (null, PepLookup.Unknown);
+
+        }
+
+        private async Task<(OmemoDeviceList? List, PepLookup Lookup)> KnownLegacyOmemoDeviceListAsync(JID                bareJid,
+                                                                                                      CancellationToken  ct)
+        {
+
+            if (LegacyOmemoDeviceLists.Get(bareJid) is { } remembered)
+                return remembered;
+
+            var answer = await FetchLegacyOmemoDeviceListAsync(bareJid, ct);
+
+            LegacyOmemoDeviceLists.Remember(bareJid, answer.List, answer.Lookup);
+
+            return answer;
+
+        }
+
+        /// <summary>
+        /// The bundle of a device in the older version, its signature checked.
+        /// </summary>
+        /// <returns>See <see cref="FetchOmemoBundleAsync"/>.</returns>
+        public async Task<(OmemoBundle? Bundle, PepLookup Lookup)> FetchLegacyOmemoBundleAsync(JID                bareJid,
+                                                                                               UInt32             deviceId,
+                                                                                               CancellationToken  ct = default)
+        {
+
+            var (content, lookup) = await FetchPepAsync(bareJid, LegacyOmemoPep.BundleNode(deviceId), null, ct);
+
+            if (content is null)
+                return (null, lookup);
+
+            if (!LegacyOmemoPep.TryReadBundle(content, out var bundle))
+                return (null, PepLookup.Unknown);
+
+            if (!OmemoProtocol.Legacy.SignatureIsValid(bundle!))
+            {
+                _logger.LogWarning("OMEMO: The bundle of {Jid}/{Device} in the older version is not validly signed",
+                                   bareJid, deviceId);
+                return (null, PepLookup.Unknown);
+            }
+
+            return (bundle, PepLookup.Published);
+
+        }
+
+        private async Task<Boolean> PublishLegacyOmemoDeviceListAsync(OmemoDeviceList list, CancellationToken ct)
+        {
+
+            if (!await PublishOpenPepAsync(LegacyOmemoPep.DevicesNode, LegacyOmemoPep.ItemId, LegacyOmemoPep.ToXml(list), ct))
+                return false;
+
+            LegacyOmemoDeviceLists.Remember(BareJid, list, PepLookup.Published);
+
+            return true;
+
+        }
+
+        /// <summary>
+        /// Enters this device into the list and publishes its keys. An unanswered
+        /// question about the list publishes nothing, for the reason given at
+        /// <see cref="AnnounceOmemoDeviceAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// The keys first: from the moment the device stands in the list somebody may
+        /// want to write to it.
+        /// </remarks>
+        private async Task<Boolean> AnnounceLegacyOmemoDeviceAsync(CancellationToken ct)
+        {
+
+            var (existing, lookup) = await FetchLegacyOmemoDeviceListAsync(BareJid, ct);
+
+            if (existing is null && lookup == PepLookup.Unknown)
+            {
+                _logger.LogWarning("OMEMO: no answer about this account's own device list of the older version; " +
+                                   "this device stays unannounced in it");
+                return false;
+            }
+
+            LegacyOmemoAnnounced = await PublishOwnOmemoBundleAsync(LegacyOmemo!, ct) &&
+                                   await PublishLegacyOmemoDeviceListAsync(
+                                             (existing ?? new OmemoDeviceList([])).With(new OmemoDevice(LegacyOmemo!.Identity.DeviceId)),
+                                             ct);
+
+            return LegacyOmemoAnnounced;
+
+        }
+
+        /// <summary>
+        /// Takes this device out of the device list of the older version.
+        /// </summary>
+        /// <returns>
+        /// Whether it stands in there no longer. False when the server did not say
+        /// or refused - then ask again.
+        /// </returns>
+        /// <remarks>
+        /// <b>To be called once the older version is switched off again.</b> As long
+        /// as the device stands in the list, others encrypt to it, and nobody here
+        /// can read what they write.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// While the older version is spoken, or without OMEMO at all.
+        /// </exception>
+        public async Task<Boolean> WithdrawLegacyOmemoDeviceAsync(CancellationToken ct = default)
+        {
+
+            if (LegacyOmemo is not null || Omemo is null)
+                throw new InvalidOperationException("The device is taken out of the list only where OMEMO is on and its older version is not.");
+
+            var (existing, lookup) = await FetchLegacyOmemoDeviceListAsync(BareJid, ct);
+
+            if (existing is null)
+                return lookup == PepLookup.Absent;
+
+            var own = Omemo.Identity.DeviceId;
+
+            return !existing.Contains(own) ||
+                   await PublishLegacyOmemoDeviceListAsync(
+                             new OmemoDeviceList([.. existing.Devices.Where(device => device.Id != own)]),
+                             ct);
+
+        }
+
+        /// <summary>
+        /// A device list of the older version was pushed: it is remembered, and this
+        /// device entered again when another one of this account forgot it.
+        /// </summary>
+        private async Task ProcessLegacyOmemoDevicesAsync(XElement items, JID from)
+        {
+
+            var payload = items.Elements().LastOrDefault(e => e.Name.LocalName == "item")?.Elements().FirstOrDefault();
+
+            if (LegacyOmemo is null ||
+                payload is null     ||
+                !LegacyOmemoPep.TryReadDeviceList(payload, out var list))
+                return;
+
+            LegacyOmemoDeviceLists.Remember(from, list, PepLookup.Published);
+
+            var own = LegacyOmemo.Identity.DeviceId;
+
+            if (from == BareJid && LegacyOmemoAnnounced && !list!.Contains(own))
+            {
+
+                _logger.LogWarning("OMEMO: One's own device {Device} is missing from the device list of the older " +
+                                   "version - entering it again", own);
+
+                await PublishLegacyOmemoDeviceListAsync(list.With(new OmemoDevice(own)), ConnectionToken);
+
+            }
+
+        }
+
+        /// <summary>
+        /// What may stand beside an encrypted text in the older version: which
+        /// message it answers, corrects or takes back.
+        /// </summary>
+        /// <remarks>
+        /// That version has no other place for it, and without it a correction would
+        /// arrive as a second message. <b>A list of what may, and not of what may
+        /// not:</b> the address of an encrypted file is among the things handed in
+        /// here, and its key stands on it.
+        /// </remarks>
+        internal static IEnumerable<XElement> BesideLegacyText(IEnumerable<XElement> elements)
+            => elements.Where(element => (element.Name.LocalName, element.Name.NamespaceName) is
+                                             ("replace",  MessageCorrection.Namespace) or
+                                             ("reply",    MessageReply.Namespace)      or
+                                             ("fallback", FallbackIndication.Namespace) or
+                                             ("retract",  MessageRetraction.Namespace));
+
+        /// <summary>
+        /// What is believed of that when it comes in: what a message answers or
+        /// corrects, and nothing else.
+        /// </summary>
+        /// <remarks>
+        /// None of it is protected, so a server can put it there. With an answer or a
+        /// correction the whole text that was written is still shown. A
+        /// <c>&lt;retract/&gt;</c> could empty an earlier message, and a
+        /// <c>&lt;fallback/&gt;</c> could pass part of the sentence off as a mere
+        /// quotation and have it hidden - the price for leaving that one out is a
+        /// quotation that is shown twice.
+        /// </remarks>
+        private static OmemoDecrypted WithWhatStoodBeside(OmemoDecrypted decrypted, XElement stanza)
+            => decrypted with {
+                   Content = [.. decrypted.Content,
+                              .. BesideLegacyText(stanza.Elements()).Where(element => element.Name.LocalName is "replace" or "reply")]
+               };
+
+        #endregion
 
         /// <summary>
         /// XEP-0384: Sends an encrypted message.
@@ -5660,7 +6030,31 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             XNamespace client = "jabber:client";
 
-            var result = await Omemo.EncryptAsync([to], [new XElement(client + "body", body), .. extras]);
+            XElement[] content = [new XElement(client + "body", body), .. extras];
+
+            var result     = await Omemo.EncryptAsync([to], content);
+            var skipped    = result.Skipped;
+            var encrypted  = result.Element.Keys.Count > 0
+                                 ? result.Element.ToXml().ToString(SaveOptions.DisableFormatting)
+                                 : "";
+            var legacy     = false;
+
+            // Whoever could not be reached that way is tried in the older version,
+            // and both go out in one message: each device finds its own part.
+            if (LegacyOmemo is not null)
+            {
+
+                var older = await LegacyOmemo.EncryptAsync([to], content, result.Element.Keys);
+
+                skipped  = OmemoEncryptionResult.SkippedInBoth(result, older);
+                legacy   = older.Element.Keys.ContainsKey(to.Bare);
+
+                if (older.Element.Keys.Count > 0)
+                    encrypted += LegacyOmemo.Protocol.ToXml(older.Element).ToString(SaveOptions.DisableFormatting) +
+                                 String.Concat(BesideLegacyText(extras).Select(element => element.ToString(SaveOptions.DisableFormatting))) +
+                                 $"<encryption xmlns='urn:xmpp:eme:0' name='OMEMO' namespace='{LegacyOmemo.Protocol.Namespace}'/>";
+
+            }
 
             // Not one key for this recipient, so nothing goes out. What would go
             // out is an <encrypted/> whose header carries the sender's device and
@@ -5674,12 +6068,12 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // recipient who was shown to publish nothing is a different thing from
             // one nobody could get an answer about, and only the first of the two
             // may ever become a message in the clear.
-            if (!result.Element.Keys.ContainsKey(to.Bare))
+            if (!legacy && !result.Element.Keys.ContainsKey(to.Bare))
                 return new OmemoSent(
                            null,
-                           result.Skipped,
+                           skipped,
                            Readable:      false,
-                           NoOmemoThere:  result.NoOmemoFor(to)
+                           NoOmemoThere:  (result with { Skipped = skipped }).NoOmemoFor(to)
                        );
 
             // A <store/> per XEP-0334, so that the storage keeps it: from the
@@ -5687,8 +6081,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             // deciding by the <body/> would throw it away.
             var messageId = await SendMessageStanzaAsync(
                                       to.Bare,
-                                      result.Element.ToXml().ToString(SaveOptions.DisableFormatting) +
-                                          "<store xmlns='urn:xmpp:hints'/>",
+                                      encrypted + "<store xmlns='urn:xmpp:hints'/>",
                                       requestReceipt,
                                       markable,
                                       MessageType.Chat,
@@ -5696,9 +6089,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
             return new OmemoSent(
                        messageId,
-                       result.Skipped,
+                       skipped,
                        Readable:      true,
-                       NoOmemoThere:  false
+                       NoOmemoThere:  false,
+                       Legacy:        legacy
                    );
 
         }
@@ -6020,13 +6414,35 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         private bool TryProcessEncrypted(XElement element, JID from, Boolean Answer = true, CancellationToken CancellationToken = default)
         {
 
-            if (Omemo is null || !OmemoEncryptedElement.TryRead(element, out var encrypted))
+            if (Omemo is null)
+                return false;
+
+            var manager = Omemo;
+
+            OmemoEncryptedElement.TryRead(element, out var encrypted);
+
+            // In the older version only what has a key for this device. Everything
+            // else goes the ordinary way, because there a sentence may stand beside
+            // it that says what it was - and that is more than nothing.
+            if (encrypted?.KeyFor(BareJid, Omemo.Identity.DeviceId) is null &&
+                LegacyOmemo is not null                                     &&
+                LegacyOmemoProtocol.TryRead(element, BareJid, out var older) &&
+                older!.KeyFor(BareJid, LegacyOmemo.Identity.DeviceId) is not null)
+            {
+                manager    = LegacyOmemo;
+                encrypted  = older;
+            }
+
+            if (encrypted is null)
                 return false;
 
             DecryptInTurn(async () =>
             {
 
-                var decrypted = await Omemo.DecryptAsync(encrypted!, from);
+                var decrypted = await manager.DecryptAsync(encrypted, from);
+
+                if (decrypted?.IsLegacy == true)
+                    decrypted = WithWhatStoodBeside(decrypted, element);
 
                 if (decrypted is null)
                     return;
@@ -6082,7 +6498,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// put the words of one authenticated message in the place of another, a
         /// &lt;retract/&gt; could empty one, a &lt;fallback/&gt; could mark half
         /// of a sentence as "only a quotation". The envelope is the part nobody
-        /// could have touched.
+        /// could have touched. In the older OMEMO there is no envelope, and what is
+        /// taken from outside there is decided in <see cref="WithWhatStoodBeside"/>.
         ///
         /// <b>What the servers on the way say about it is read from outside</b>,
         /// because that is where only they can put it: the name a room gave the
@@ -6273,6 +6690,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             }
 
             sb.Append("</presence>");
+
+            _lastPresence = (show, status, Disco?.LocalFeatures.Contains(LegacyOmemoInterest) == true);
 
             await SendAsync(sb.ToString());
         }

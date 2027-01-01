@@ -299,6 +299,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// </summary>
         void SaveDevice(OmemoDeviceRecord record);
 
+        /// <summary>
+        /// The part for the older version of OMEMO, or null when this storage has
+        /// none - then only the newer one can be spoken with it.
+        /// </summary>
+        /// <remarks>
+        /// Apart from the rest, because a device may have the same number in both:
+        /// its sessions are two, and so are the forms of its identity key.
+        /// </remarks>
+        IOmemoStore? Legacy
+            => null;
+
     }
 
     /// <summary>
@@ -321,13 +332,26 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// The error would look like a new client, and that is exactly the case
         /// this storage is meant to prevent.
         /// </remarks>
-        public static OmemoIdentity LoadOrCreateIdentity(this IOmemoStore store)
+        /// <param name="store">The storage.</param>
+        /// <param name="protocol">The version of OMEMO, without a value the newer one.</param>
+        /// <param name="sameDevice">
+        /// The identity of this device in the other version. Number and identity key
+        /// are taken from it, and what is stored for another one is replaced.
+        /// </param>
+        public static OmemoIdentity LoadOrCreateIdentity(this IOmemoStore  store,
+                                                         OmemoProtocol?    protocol    = null,
+                                                         OmemoIdentity?    sameDevice  = null)
         {
 
-            if (store.LoadIdentity() is OmemoIdentityState stored)
-                return OmemoIdentity.Import(stored);
+            if (store.LoadIdentity() is OmemoIdentityState stored &&
+                (sameDevice is null ||
+                 (stored.DeviceId == sameDevice.DeviceId &&
+                  stored.IdentityPrivateKey.SequenceEqual(sameDevice.IdentityKey.PrivateKey))))
+            {
+                return OmemoIdentity.Import(stored, protocol);
+            }
 
-            var fresh = OmemoIdentity.Create();
+            var fresh = OmemoIdentity.Create(sameDevice?.DeviceId, sameDevice?.IdentityKey, protocol);
 
             store.SaveIdentity(fresh.Export());
 

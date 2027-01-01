@@ -62,7 +62,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// </remarks>
     public sealed record OmemoEncryptedElement(UInt32                                        SenderDeviceId,
                                                IReadOnlyDictionary<JID, IReadOnlyList<OmemoKey>>     Keys,
-                                               Byte[]?                                       Payload)
+                                               Byte[]?                                       Payload,
+                                               Byte[]?                                       IV = null)
     {
 
         /// <summary>

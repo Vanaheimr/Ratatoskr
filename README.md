@@ -109,7 +109,7 @@ Legend: ✅ working · ⚠️ implemented with known gaps · 🚧 present but of
 | XEP-0280 | Message Carbons | ✅ | With spoofing protection |
 | XEP-0308 | Last Message Correction | ✅ | Receiving: `XMPPMessage.ReplacesId` names the superseded message, `IsCorrection` the fact. Sending: `CorrectLastMessageAsync` corrects the last message **to the same recipient** (section 5), and a correction can be corrected - every one of them naming the original message, as section 5 has said since 1.1.0: what is replaced is the payload, not the identity of the message. **In a room too, since D135**, which needed two things the chat half did not: the last message has to be remembered under the room's bare address instead of under a full JID (`LastSentKey`), and the correction has to go out as `groupchat`, because a `chat` to a bare room address reaches nobody. Which id to name in a room the XEP does not say — both Prosody and ejabberd accept the room's own, measured rather than assumed. The same-sender rule of section 5 is the one that bites: a correction under somebody else's name puts words in their mouth. **Encrypted when the corrected message was**: a correction carries the whole new text, so `CorrectLastAsync` sends it through OMEMO with the `<replace/>` inside the envelope, one to one and in a room, and refuses with a reason (`CorrectionSent.Refusal`) rather than fall back to the clear; a decrypted correction is read from inside the envelope only. Until then an encrypted message was corrected in plaintext, and an encrypted room line was not remembered at all, so its correction rewrote the plain line before it. In the console `/fix <text>`; announced in disco#info (D60) |
 | XEP-0333 | Chat Markers | ✅ | Sending + receiving, namespace-checked against confusion with XEP-0184 |
-| XEP-0384 | OMEMO Encryption | ✅ | Complete, `urn:xmpp:omemo:2` — see the "End-to-end encryption" section further down. Verified against the reference implementation python-omemo, in both directions (D69) |
+| XEP-0384 | OMEMO Encryption | ✅ | Complete, `urn:xmpp:omemo:2` — see the "End-to-end encryption" section further down. Verified against the reference implementation python-omemo, in both directions (D69). The older `eu.siacs.conversations.axolotl` (version 0.3) is spoken as well in one-to-one chats, when it is asked for |
 | XEP-0420 | Stanza Content Encryption | ✅ | The envelope that OMEMO encrypts: `<content/>` with the sender inside it and padding of random length |
 | XEP-0363 | HTTP File Upload | ⚠️ | **The asking half**, and it is the only way to send anything that is not text. `SendFileAsync` finds the service (the server itself first, then its items — both Prosody and ejabberd put it on a component, and neither would be found by a client that only asks the host), requests a slot, does the PUT and sends the address; `DownloadFileAsync` fetches one. Three decisions are not the caller's: **redirects are not followed** (the PUT carries a header the service dictated at an address it invented — a 307 would repeat both somewhere nobody vouched for), the certificate is judged exactly as the stream's is, and the `Content-Length` comes from the size that was *promised* and not from the stream. Of the headers a service names, only `Authorization`, `Cookie` and `Expires` are ever sent, and none whose value carries a line break (§5). **And the serving half since D120**: the test server offers `upload.<domain>`, announced through `disco#items`, and serves the files at `/upload` on the same listener the XMPP WebSocket uses — which is what the transport moved onto Hermod's HTTP server for. A slot there is a capability and is treated as one: thirty-two random bytes, good once, for the announced size, for five minutes, and nothing about the account is asked at the HTTP end. What comes back out is served with `nosniff`, a content policy and a download disposition for anything but pictures, sound, film and plain text — an upload service hands out strangers' files under its own name, which makes an uploaded page a script on its own origin. Switched off by default (`OfferFileUploads`), because a server that takes files keeps them |
 | XEP-0066 | Out of Band Data | ⚠️ | The half XEP-0363 needs: a message whose body *is* an address, with an `<x xmlns='jabber:x:oob'/>` beside it saying so. `XMPPMessage.FileUrl` and `.IsFile` on the way in, written on the way out by `SendFileAsync`. **The attachment has to agree with the body** or nothing is read — a message that shows one address and opens another needs no server's help and any contact can send one. Only a direct child counts (D59), so a forwarded or archived message's attachment is not this message's. The IQ half of XEP-0066 (offering a file directly) is not implemented |
@@ -699,7 +699,8 @@ Ratatoskr/
     ├── XEP0333ChatMarkers/              ChatMarkers
     ├── XEP0352ClientState/              ClientStateIndication
     ├── XEP0384OMEMO/                    X3DH, DoubleRatchet, wire format,
-    │                                    session store
+    │                                    session store, and what the older
+    │                                    version does differently
     └── XEP0420StanzaContentEncryption/  SceEnvelope
 ```
 
@@ -739,13 +740,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1530
+far sides have always lived. No server has to be set up for any of it — 1561
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1527 | 3 |
-| Debian 13 | 1529 | 1 |
+| Windows | 1558 | 3 |
+| Debian 13 | 1560 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
@@ -1377,6 +1378,47 @@ distribution, session store, and the wiring.
   which is precisely the failure blind trust is paid for with
 - The fingerprint is shown in groups of eight so a human does not lose their
   place while comparing
+
+### The older version, for everybody else
+
+Conversations, Gajim and Dino speak `eu.siacs.conversations.axolotl`, the OMEMO
+of XEP-0384 0.3, and cannot read the newer one. Without it, whoever uses one of
+them is somebody who does no OMEMO. It is off unless it is asked for, because it
+protects less:
+
+```csharp
+client.UseOmemo(store, legacy: true);                 // before connecting
+await client.ConnectAsync();
+await client.EnableOmemoAsync(store, legacy: true);   // afterwards
+```
+
+- **The newer version goes first.** A device that can be reached in it is never
+  written to in the older one. Where a contact has devices of both kinds, one
+  message carries both elements and each device finds its own. `OmemoSent.Legacy`
+  and `OmemoDecrypted.IsLegacy` say when the older one was used
+- **Only the text is encrypted.** That version has no envelope, so what a message
+  answers, corrects or takes back stands beside it in the clear. Nothing else
+  does, and above all not the address of an encrypted file, because its key
+  stands on it. When it comes in, an answer and a correction are believed, and a
+  retraction and the mark of a quotation are not: a server could add either, and
+  would empty one message or hide a part of another
+- **It is the same device**, with the same number and the same identity key. A
+  device that turns up in one version with another key than in the other counts
+  as changed, and one that was refused in one is refused in both. Otherwise it
+  would be enough to offer the older version to get around a refusal
+- **"Does no OMEMO" needs two answers.** A message in the clear hangs on it, so
+  silence about either version is silence
+- **Switched off again, the device has to leave the list**:
+  `WithdrawLegacyOmemoDeviceAsync` takes it out. As long as it stands there,
+  others encrypt to a device that cannot read them
+- **Not in rooms.** There only the newer version is used
+- **Checked against python-oldmemo 2.1.0**, in both directions: bundles with
+  either sign of the identity key, device lists, whole elements, long
+  conversations in any order with restarts in between, empty messages, and that
+  what was altered is refused. Two recorded conversations are part of the tests.
+  The specification leaves the encryption to the Signal library and does not
+  describe it, so there was no other way to get it right. Not checked against a
+  real client yet
 
 ### The limits, stated plainly
 

@@ -98,7 +98,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// header and ciphertext together form the <c>OMEMOMessage</c>, the HMAC
     /// encloses them as the <c>OMEMOAuthenticatedMessage</c>.
     /// </remarks>
-    public sealed record RatchetMessage(RatchetHeader Header, Byte[] Ciphertext, Byte[] Mac);
+    /// <param name="Header">The header.</param>
+    /// <param name="Ciphertext">The ciphertext.</param>
+    /// <param name="Mac">The truncated HMAC.</param>
+    /// <param name="Covered">
+    /// The bytes the HMAC was made over, as they came in. Only the older version of
+    /// OMEMO keeps them; the newer one forms them anew.
+    /// </param>
+    public sealed record RatchetMessage(RatchetHeader  Header,
+                                        Byte[]         Ciphertext,
+                                        Byte[]         Mac,
+                                        Byte[]?        Covered = null);
 
     /// <summary>
     /// A message key set aside, as it outlasts a restart.
@@ -176,8 +186,20 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// </remarks>
         public const Int32 MaxSkip = 1000;
 
-        private readonly Dictionary<(String Dh, UInt32 N), Byte[]> _skipped = [];
+        /// <summary>
+        /// How many keys set aside a session keeps in total; the oldest make room.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="MaxSkip"/> limits what one message may cause, and every new
+        /// ratchet key starts that count again. So a contact could have made the
+        /// stored session grow without end. One message can set keys aside in two
+        /// chains, hence twice.
+        /// </remarks>
+        public const Int32 MaxKept = 2 * MaxSkip;
+
+        private readonly OrderedDictionary<(String Dh, UInt32 N), Byte[]> _skipped = [];
         private readonly Lock _lock = new();
+        private readonly OmemoProtocol _protocol;
 
         private Curve25519KeyPair?  _ownRatchet;
         private Byte[]?             _remoteRatchet;
@@ -226,9 +248,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
         #region Constructor(s)
 
-        private DoubleRatchet(Byte[] root)
+        private DoubleRatchet(Byte[] root, OmemoProtocol? protocol)
         {
-            _root = root;
+            _root      = root;
+            _protocol  = protocol ?? OmemoProtocol.Omemo2;
         }
 
         #endregion
@@ -244,10 +267,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// The signed prekey of the counterpart - it is at the same time their first
         /// ratchet key.
         /// </param>
-        public static DoubleRatchet InitiateAsSender(Byte[] sharedSecret, Byte[] theirRatchetKey)
+        /// <param name="protocol">The version of OMEMO, without a value the newer one.</param>
+        public static DoubleRatchet InitiateAsSender(Byte[]          sharedSecret,
+                                                     Byte[]          theirRatchetKey,
+                                                     OmemoProtocol?  protocol = null)
         {
 
-            var ratchet = new DoubleRatchet(sharedSecret)
+            var ratchet = new DoubleRatchet(sharedSecret, protocol)
             {
                 _ownRatchet     = Curve25519.GenerateKeyPair(),
                 _remoteRatchet  = theirRatchetKey
@@ -270,8 +296,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// brings the ratchet key of the counterpart along. Whoever formed a send
         /// chain here already would have one the counterpart does not know.
         /// </remarks>
-        public static DoubleRatchet InitiateAsReceiver(Byte[] sharedSecret, Curve25519KeyPair ownRatchetKey)
-            => new(sharedSecret)
+        public static DoubleRatchet InitiateAsReceiver(Byte[]             sharedSecret,
+                                                       Curve25519KeyPair  ownRatchetKey,
+                                                       OmemoProtocol?     protocol = null)
+            => new(sharedSecret, protocol)
                {
                    _ownRatchet = ownRatchetKey
                };
@@ -311,10 +339,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// in the process, only messages that do not pass their checksum - that is,
         /// something that looks like an attack.
         /// </remarks>
-        public static DoubleRatchet Import(RatchetState state)
+        public static DoubleRatchet Import(RatchetState state, OmemoProtocol? protocol = null)
         {
 
-            var ratchet = new DoubleRatchet(state.RootKey)
+            var ratchet = new DoubleRatchet(state.RootKey, protocol)
             {
                 _ownRatchet        = state.OwnRatchetPrivateKey is not null
                                          ? Curve25519.KeyPairFromPrivate(state.OwnRatchetPrivateKey)
@@ -422,7 +450,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 if (_remoteRatchet is null ||
                     !message.Header.DhPublicKey.SequenceEqual(_remoteRatchet))
                 {
-                    SkipTo(message.Header.PreviousChainLength);
+                    SkipTo(_protocol.EndOfChain(message.Header.PreviousChainLength));
                     TurnDhRatchet(message.Header.DhPublicKey);
                 }
 
@@ -455,7 +483,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// counterpart would not.
         /// </remarks>
         private (Byte[] Root, Byte[] Chain) AdvanceRootChain(Byte[] dhOutput)
-            => DeriveRootChain(_root, dhOutput);
+            => DeriveRootChain(_root, dhOutput, _protocol.RootChainInfo);
 
         /// <summary>
         /// The same derivation without state - so that a test can hold it against
@@ -474,13 +502,15 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// That only becomes checkable when the computation can be got at on its
         /// own.
         /// </remarks>
-        internal static (Byte[] Root, Byte[] Chain) DeriveRootChain(Byte[] rootKey, Byte[] dhOutput)
+        internal static (Byte[] Root, Byte[] Chain) DeriveRootChain(Byte[]  rootKey,
+                                                                    Byte[]  dhOutput,
+                                                                    String  info = RootChainInfo)
         {
 
             var material = HKDF.DeriveKey(HashAlgorithmName.SHA256,
                                           ikm:           dhOutput,
                                           salt:          rootKey,
-                                          info:          Encoding.UTF8.GetBytes(RootChainInfo),
+                                          info:          Encoding.UTF8.GetBytes(info),
                                           outputLength:  64);
 
             return (material[..32], material[32..]);
@@ -561,6 +591,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                 _skipped[(Convert.ToHexString(_remoteRatchet!), ReceiveCount)] = mk;
 
+                while (_skipped.Count > MaxKept)
+                    _skipped.RemoveAt(0);
+
                 _receiveChain = next;
                 ReceiveCount++;
 
@@ -575,13 +608,14 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// <summary>
         /// AES-256-CBC with HMAC-SHA-256, derived from the message key.
         /// </summary>
-        internal static (Byte[] Key, Byte[] AuthKey, Byte[] Iv) Material(Byte[] messageKey)
+        internal static (Byte[] Key, Byte[] AuthKey, Byte[] Iv) Material(Byte[]  messageKey,
+                                                                         String  info = MessageKeyInfo)
         {
 
             var material = HKDF.DeriveKey(HashAlgorithmName.SHA256,
                                           ikm:           messageKey,
                                           salt:          new Byte[32],
-                                          info:          Encoding.UTF8.GetBytes(MessageKeyInfo),
+                                          info:          Encoding.UTF8.GetBytes(info),
                                           outputLength:  80);
 
             return (material[..32], material[32..64], material[64..]);
@@ -598,33 +632,33 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// the chain this message stands. Without it a valid message could be moved
         /// into another session or to another place of the chain.
         /// </remarks>
-        private static (Byte[] Ciphertext, Byte[] Mac) Seal(Byte[]         messageKey,
-                                                            Byte[]         plaintext,
-                                                            Byte[]         associatedData,
-                                                            RatchetHeader  header)
+        private (Byte[] Ciphertext, Byte[] Mac) Seal(Byte[]         messageKey,
+                                                     Byte[]         plaintext,
+                                                     Byte[]         associatedData,
+                                                     RatchetHeader  header)
         {
 
-            var (key, authKey, iv) = Material(messageKey);
+            var (key, authKey, iv) = Material(messageKey, _protocol.MessageKeyInfo);
 
             using var aes = Aes.Create();
             aes.Key = key;
 
             var ciphertext = aes.EncryptCbc(plaintext, iv, PaddingMode.PKCS7);
 
-            return (ciphertext, Mac(authKey, associatedData, header, ciphertext));
+            return (ciphertext, _protocol.Mac(authKey, associatedData, header, ciphertext));
 
         }
 
         /// <summary>
         /// Checks the HMAC and decrypts.
         /// </summary>
-        private static Byte[] Open(Byte[] messageKey, RatchetMessage message, Byte[] associatedData)
+        private Byte[] Open(Byte[] messageKey, RatchetMessage message, Byte[] associatedData)
         {
 
-            var (key, authKey, iv) = Material(messageKey);
+            var (key, authKey, iv) = Material(messageKey, _protocol.MessageKeyInfo);
 
             if (!CryptographicOperations.FixedTimeEquals(
-                     Mac(authKey, associatedData, message.Header, message.Ciphertext),
+                     _protocol.MacOf(authKey, associatedData, message),
                      message.Mac))
                 throw new CryptographicException(
                           "The HMAC of the ratchet message is not right - it was altered, belongs to " +

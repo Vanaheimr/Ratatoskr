@@ -125,14 +125,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                           UInt32?        preKeyId = null)
         {
 
-            if (!theirBundle.SignatureIsValid())
+            var protocol = own.Protocol;
+
+            if (!protocol.SignatureIsValid(theirBundle))
                 throw new CryptographicException(
                           "The signature over the signed prekey is not right - the bundle does not come " +
                           "from the identity key it names.");
 
             var ephemeral  = Curve25519.GenerateKeyPair();
 
-            var theirIk    = theirBundle.IdentityKeyForAgreement();
+            var theirIk    = protocol.KeyForAgreement(theirBundle.IdentityKey);
             var theirSpk   = theirBundle.SignedPreKey;
 
             var preKey     = preKeyId.HasValue
@@ -152,8 +154,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                           : [];
 
             return new X3DHResult(
-                       Derive(dh1, dh2, dh3, dh4),
-                       AssociatedData(own.PublicIdentityKey, theirBundle.IdentityKey),
+                       Derive(dh1, dh2, dh3, dh4, protocol.KeyAgreementInfo),
+                       protocol.AssociatedData(own.PublicIdentityKey, theirBundle.IdentityKey),
                        ephemeral.PublicKey,
                        preKey?.Id);
 
@@ -168,8 +170,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// </summary>
         /// <param name="own">One's own key material.</param>
         /// <param name="theirIdentityKey">
-        /// The identity key of the counterpart <b>in Ed25519 form</b>, just as it
-        /// came over the wire.
+        /// The identity key of the counterpart, just as it came over the wire - <b>in
+        /// Ed25519 form</b>, and with the older OMEMO in Montgomery form.
         /// </param>
         /// <param name="theirEphemeralKey">Their one-time key, Montgomery form.</param>
         /// <param name="signedPreKeyId">
@@ -204,7 +206,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                           $"The prekey {preKeyId} is unknown or already used up. A second " +
                           "session on the same prekey would be replayable.");
 
-            var theirIk = Curve25519.EdwardsToMontgomery(theirIdentityKey);
+            var theirIk = own.Protocol.KeyForAgreement(theirIdentityKey);
 
             // The same four values, each from the other side: where Alice takes her
             // secret part and Bob's public one, Bob takes his secret one and hers.
@@ -216,8 +218,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                           : [];
 
             return new X3DHResult(
-                       Derive(dh1, dh2, dh3, dh4),
-                       AssociatedData(theirIdentityKey, own.PublicIdentityKey),
+                       Derive(dh1, dh2, dh3, dh4, own.Protocol.KeyAgreementInfo),
+                       own.Protocol.AssociatedData(theirIdentityKey, own.PublicIdentityKey),
                        null,
                        preKeyId);
 
@@ -231,11 +233,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// The derivation: 32 bytes of 0xFF, then the four Diffie-Hellman values,
         /// through HKDF-SHA-256.
         /// </summary>
-        internal static Byte[] Derive(Byte[] dh1, Byte[] dh2, Byte[] dh3, Byte[] dh4)
+        internal static Byte[] Derive(Byte[] dh1, Byte[] dh2, Byte[] dh3, Byte[] dh4, String info = Info)
             => HKDF.DeriveKey(HashAlgorithmName.SHA256,
                               ikm:           [.. Enumerable.Repeat((Byte) 0xFF, 32), .. dh1, .. dh2, .. dh3, .. dh4],
                               salt:          new Byte[32],
-                              info:          Encoding.UTF8.GetBytes(Info),
+                              info:          Encoding.UTF8.GetBytes(info),
                               outputLength:  32);
 
         /// <summary>

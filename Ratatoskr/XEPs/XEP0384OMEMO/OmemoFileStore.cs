@@ -77,6 +77,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             lock (_lock) _devices[Key(record.BareJid, record.DeviceId)] = record;
         }
 
+        private OmemoMemoryStore? _legacy;
+
+        public IOmemoStore Legacy
+        {
+            get { lock (_lock) return _legacy ??= new OmemoMemoryStore(); }
+        }
+
     }
 
     /// <summary>
@@ -114,7 +121,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             DefaultIgnoreCondition  = JsonIgnoreCondition.WhenWritingNull
         };
 
-        private Content _content = new();
+        private readonly Content _content = new();
+        private readonly Part _main;
+        private Part? _legacy;
 
         /// <summary>
         /// The shape of the file.
@@ -124,6 +133,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             public OmemoIdentityState?        Identity  { get; set; }
             public List<SessionEntry>      Sessions  { get; set; } = [];
             public List<OmemoDeviceRecord>    Devices   { get; set; } = [];
+
+            /// <summary>
+            /// The same for the older version, as soon as it was switched on.
+            /// </summary>
+            public Content?                   Legacy    { get; set; }
         }
 
         private sealed class SessionEntry
@@ -168,6 +182,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                                      "replaced by a fresh one - that would be a silent change of one's " +
                                      "own fingerprint.");
 
+            _main = new Part(this, _content);
+
         }
 
         #endregion
@@ -175,73 +191,116 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         #region IOmemoStore
 
         public OmemoIdentityState? LoadIdentity()
-        {
-            lock (_lock) return _content.Identity;
-        }
+            => _main.LoadIdentity();
 
         public void SaveIdentity(OmemoIdentityState state)
-        {
-
-            lock (_lock)
-            {
-                _content.Identity = state;
-                Write();
-            }
-
-        }
+            => _main.SaveIdentity(state);
 
         public OmemoSessionState? LoadSession(String bareJid, UInt32 deviceId)
-        {
-
-            lock (_lock)
-                return _content.Sessions
-                              .FirstOrDefault(s => s.DeviceId == deviceId &&
-                                                   String.Equals(s.BareJid, bareJid,
-                                                                 StringComparison.OrdinalIgnoreCase))
-                             ?.State;
-
-        }
+            => _main.LoadSession(bareJid, deviceId);
 
         public void SaveSession(String bareJid, UInt32 deviceId, OmemoSessionState state)
+            => _main.SaveSession(bareJid, deviceId, state);
+
+        public IReadOnlyList<OmemoDeviceRecord> KnownDevices()
+            => _main.KnownDevices();
+
+        public void SaveDevice(OmemoDeviceRecord record)
+            => _main.SaveDevice(record);
+
+        /// <remarks>
+        /// In the same file, because both belong to the same device: what is copied
+        /// or lost is copied or lost together.
+        /// </remarks>
+        public IOmemoStore Legacy
+        {
+            get
+            {
+                lock (_lock)
+                    return _legacy ??= new Part(this, _content.Legacy ??= new Content());
+            }
+        }
+
+        /// <summary>
+        /// What the file keeps for one version of OMEMO.
+        /// </summary>
+        private sealed class Part(OmemoFileStore owner, Content content) : IOmemoStore
         {
 
-            lock (_lock)
+            private readonly OmemoFileStore  _owner    = owner;
+            private readonly Content         _content  = content;
+            private readonly Lock            _lock     = owner._lock;
+
+            public OmemoIdentityState? LoadIdentity()
+            {
+                lock (_lock) return _content.Identity;
+            }
+
+            public void SaveIdentity(OmemoIdentityState state)
             {
 
-                _content.Sessions.RemoveAll(s => s.DeviceId == deviceId &&
-                                                String.Equals(s.BareJid, bareJid,
-                                                              StringComparison.OrdinalIgnoreCase));
-
-                _content.Sessions.Add(new SessionEntry {
-                                         BareJid   = bareJid,
-                                         DeviceId  = deviceId,
-                                         State     = state
-                                     });
-
-                Write();
+                lock (_lock)
+                {
+                    _content.Identity = state;
+                    _owner.Write();
+                }
 
             }
 
-        }
-
-        public IReadOnlyList<OmemoDeviceRecord> KnownDevices()
-        {
-            lock (_lock) return [.. _content.Devices];
-        }
-
-        public void SaveDevice(OmemoDeviceRecord record)
-        {
-
-            lock (_lock)
+            public OmemoSessionState? LoadSession(String bareJid, UInt32 deviceId)
             {
 
-                _content.Devices.RemoveAll(d => d.DeviceId == record.DeviceId &&
-                                               String.Equals(d.BareJid, record.BareJid,
-                                                             StringComparison.OrdinalIgnoreCase));
+                lock (_lock)
+                    return _content.Sessions
+                                  .FirstOrDefault(s => s.DeviceId == deviceId &&
+                                                       String.Equals(s.BareJid, bareJid,
+                                                                     StringComparison.OrdinalIgnoreCase))
+                                 ?.State;
 
-                _content.Devices.Add(record);
+            }
 
-                Write();
+            public void SaveSession(String bareJid, UInt32 deviceId, OmemoSessionState state)
+            {
+
+                lock (_lock)
+                {
+
+                    _content.Sessions.RemoveAll(s => s.DeviceId == deviceId &&
+                                                    String.Equals(s.BareJid, bareJid,
+                                                                  StringComparison.OrdinalIgnoreCase));
+
+                    _content.Sessions.Add(new SessionEntry {
+                                             BareJid   = bareJid,
+                                             DeviceId  = deviceId,
+                                             State     = state
+                                         });
+
+                    _owner.Write();
+
+                }
+
+            }
+
+            public IReadOnlyList<OmemoDeviceRecord> KnownDevices()
+            {
+                lock (_lock) return [.. _content.Devices];
+            }
+
+            public void SaveDevice(OmemoDeviceRecord record)
+            {
+
+                lock (_lock)
+                {
+
+                    _content.Devices.RemoveAll(d => d.DeviceId == record.DeviceId &&
+                                                   String.Equals(d.BareJid, record.BareJid,
+                                                                 StringComparison.OrdinalIgnoreCase));
+
+                    _content.Devices.Add(record);
+
+                    _owner.Write();
+
+                }
 
             }
 

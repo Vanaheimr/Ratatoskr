@@ -72,6 +72,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         #region Properties
 
         /// <summary>
+        /// The version of OMEMO this key material is for.
+        /// </summary>
+        /// <remarks>
+        /// A device that speaks both has one number and one identity key, and apart
+        /// from that two of everything: the signature over the signed prekey is made
+        /// over different bytes, and a prekey is good for one session in one of them.
+        /// </remarks>
+        public OmemoProtocol Protocol { get; }
+
+        /// <summary>
         /// The identity key - valid as long as this device.
         /// </summary>
         public Curve25519KeyPair IdentityKey { get; }
@@ -142,7 +152,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// over the wire (section 5.3.2).
         /// </summary>
         public Byte[] PublicIdentityKey
-            => Curve25519.MontgomeryToEdwards(IdentityKey.PublicKey);
+            => Protocol.PublicIdentityKey(IdentityKey);
 
         /// <summary>
         /// The fingerprint a human being compares: the public identity key in
@@ -164,8 +174,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                               Curve25519KeyPair   identityKey,
                               UInt32              signedPreKeyId,
                               Curve25519KeyPair   signedPreKey,
-                              Byte[]              signature)
+                              Byte[]              signature,
+                              OmemoProtocol?      protocol)
         {
+
+            Protocol               = protocol ?? OmemoProtocol.Omemo2;
             DeviceId               = deviceId;
             IdentityKey            = identityKey;
             SignedPreKeyId         = signedPreKeyId;
@@ -185,17 +198,26 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// The device identifier; without a value a random one. It is not a secret
         /// number but an ordinal - it stands in every device list.
         /// </param>
-        public static OmemoIdentity Create(UInt32? deviceId = null)
+        /// <param name="identityKey">
+        /// The identity key, when this device has one in the other version already.
+        /// </param>
+        /// <param name="protocol">The version of OMEMO, without a value the newer one.</param>
+        public static OmemoIdentity Create(UInt32?             deviceId     = null,
+                                           Curve25519KeyPair?  identityKey  = null,
+                                           OmemoProtocol?      protocol     = null)
         {
 
-            var identity      = Curve25519.GenerateKeyPair();
+            protocol        ??= OmemoProtocol.Omemo2;
+
+            var identity      = identityKey ?? Curve25519.GenerateKeyPair();
             var signedPreKey  = Curve25519.GenerateKeyPair();
 
             var own = new OmemoIdentity(deviceId ?? RandomDeviceId(),
                                           identity,
                                           1,
                                           signedPreKey,
-                                          Curve25519.Sign(identity.PrivateKey, signedPreKey.PublicKey));
+                                          Curve25519.Sign(identity.PrivateKey, protocol.SignedBytes(signedPreKey.PublicKey)),
+                                          protocol);
 
             own.SignedPreKeyCreatedAt = DateTimeOffset.UtcNow;
 
@@ -321,7 +343,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
                 SignedPreKeyId++;
                 SignedPreKey           = fresh;
-                SignedPreKeySignature  = Curve25519.Sign(IdentityKey.PrivateKey, fresh.PublicKey);
+                SignedPreKeySignature  = Curve25519.Sign(IdentityKey.PrivateKey, Protocol.SignedBytes(fresh.PublicKey));
                 SignedPreKeyCreatedAt  = DateTimeOffset.UtcNow;
 
             }
@@ -419,14 +441,15 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         /// odds afterwards, and a sender comparing the two would take that for an
         /// exchange.
         /// </remarks>
-        public static OmemoIdentity Import(OmemoIdentityState state)
+        public static OmemoIdentity Import(OmemoIdentityState state, OmemoProtocol? protocol = null)
         {
 
             var own = new OmemoIdentity(state.DeviceId,
                                           Curve25519.KeyPairFromPrivate(state.IdentityPrivateKey),
                                           state.SignedPreKeyId,
                                           Curve25519.KeyPairFromPrivate(state.SignedPreKeyPrivateKey),
-                                          state.SignedPreKeySignature)
+                                          state.SignedPreKeySignature,
+                                          protocol)
             {
                 PreviousSignedPreKeyId  = state.PreviousSignedPreKeyId,
                 PreviousSignedPreKey    = state.PreviousSignedPreKeyPrivateKey is not null

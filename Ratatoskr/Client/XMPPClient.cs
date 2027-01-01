@@ -2124,13 +2124,21 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             => _connection.EnableOmemoAsync(store ?? new OmemoMemoryStore(), ct);
 
         /// <summary>
+        /// XEP-0384: switches OMEMO on, and its older version as well - for contacts
+        /// whose client speaks nothing else. See
+        /// <see cref="XMPPConnection.LegacyOmemo"/>.
+        /// </summary>
+        public Task<bool> EnableOmemoAsync(IOmemoStore store, Boolean legacy, CancellationToken ct = default)
+            => _connection.EnableOmemoAsync(store, legacy, ct);
+
+        /// <summary>
         /// XEP-0384: takes the keys of an earlier run in hand before connecting, so
         /// that what was sent encrypted in the meantime can be read when the server
         /// hands it over - see <see cref="XMPPConnection.UseOmemo"/>.
         /// <see cref="EnableOmemoAsync"/> has to follow once connected.
         /// </summary>
-        public void UseOmemo(IOmemoStore store)
-            => _connection.UseOmemo(store);
+        public void UseOmemo(IOmemoStore store, Boolean legacy = false)
+            => _connection.UseOmemo(store, legacy);
 
         #region IQs of one's own
 
