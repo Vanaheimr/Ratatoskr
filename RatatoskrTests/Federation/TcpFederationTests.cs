@@ -251,6 +251,52 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region ManyStanzasAtOnce_AllArrive()
+
+        /// <summary>
+        /// Two people of one server write to the other one at the same moment -
+        /// over one connection, and each message arrives.
+        /// </summary>
+        /// <remarks>
+        /// An SslStream refuses a second write while the first is under way. So
+        /// one of the two was lost, although the connection was in order.
+        /// </remarks>
+        [Test]
+        public async Task ManyStanzasAtOnce_AllArrive()
+        {
+
+            const Int32 many = 200;
+
+            var alice = await ConnectAsync(_left,  "alice");
+            var bob   = await ConnectAsync(_right, "bob");
+
+            var received = new System.Collections.Concurrent.ConcurrentBag<String>();
+            bob.OnMessage += (timestamp, sender, m, ct) => { received.Add(m.Body ?? ""); return Task.CompletedTask; };
+
+            await alice.SendMessageAsync(bob.BareJid, "first");
+            await WaitFor(() => received.Count == 1, "the first message");
+
+            // Directly at the connection: over the one of a client they would
+            // come in one after the other.
+            var delivered = await Task.WhenAll(
+                                Enumerable.Range(0, many).Select(i => Task.Run(
+                                    () => _leftLinks.DeliverAsync(
+                                              "right.example",
+                                              "<message xmlns='jabber:server' type='chat' " +
+                                              $"from='alice@left.example' to='bob@right.example' id='m{i}'>" +
+                                              $"<body>{i} {new String('x', 20000)}</body></message>"))));
+
+            Assert.That(delivered, Is.All.True);
+
+            await WaitFor(() => received.Count == many + 1, "all messages");
+
+            Assert.That(received.Select(body => body.Split(' ')[0]).Distinct().Count(),
+                        Is.EqualTo(many + 1));
+
+        }
+
+        #endregion
+
         #region ALongMessageSurvivesBeingSplitAcrossPackets()
 
         /// <summary>

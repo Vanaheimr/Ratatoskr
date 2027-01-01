@@ -335,7 +335,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             IsInitiator         = isInitiator;
             RequiresDialback    = requiresDialback;
 
-            this.sendFrame      = sendFrame;
+            this.sendFrame      = (frame, cancellationToken) => SendInTurnAsync(sendFrame, frame, cancellationToken);
             this.deliverStanza  = deliverStanza;
             this.secret         = secret;
             this.verifyKey      = verifyKey;
@@ -474,6 +474,49 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         #endregion
 
+
+        #region (private) SendInTurnAsync(transport, frame, CancellationToken)
+
+        /// <summary>
+        /// Held while a frame is being written.
+        /// </summary>
+        private readonly SemaphoreSlim sendLock = new (1, 1);
+
+        /// <summary>
+        /// Writes a frame as soon as the one before it is out.
+        /// </summary>
+        /// <remarks>
+        /// Every frame of this stream goes through here, because there is more
+        /// than one who sends: whoever delivers a stanza, a second one doing the
+        /// same, and whoever reads the stream and answers what came in. The
+        /// answer to our stream header can be here before the writing of the
+        /// header has returned.
+        ///
+        /// An <see cref="System.Net.Security.SslStream"/> refuses a second write
+        /// with a NotSupportedException. Thrown in the one who reads, it ended
+        /// the connection before it stood, and the message it was built for was
+        /// lost. Here and not in the transport, so that no transport has to
+        /// think of it.
+        /// </remarks>
+        private async Task SendInTurnAsync(Func<String, CancellationToken, Task>  transport,
+                                           String                                 frame,
+                                           CancellationToken                      cancellationToken)
+        {
+
+            await sendLock.WaitAsync(cancellationToken);
+
+            try
+            {
+                await transport(frame, cancellationToken);
+            }
+            finally
+            {
+                sendLock.Release();
+            }
+
+        }
+
+        #endregion
 
         #region OpenAsync(CancellationToken)
 
