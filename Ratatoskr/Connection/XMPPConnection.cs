@@ -368,6 +368,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);
 
         /// <summary>
+        /// The WebSocket subprotocol of XMPP (RFC 7395, section 3.1).
+        /// </summary>
+        private const string WebSocketSubprotocol = "xmpp";
+
+        /// <summary>
         /// Namespace of the stream layer (RFC 6120, section 4.8.2).
         /// </summary>
         private const string StreamNamespace = StreamNegotiation.StreamNamespace;
@@ -1396,6 +1401,30 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
 
         }
 
+        /// <summary>
+        /// Closes the WebSocket with the close handshake, and hard when the peer
+        /// does not answer it in time. Never throws.
+        /// </summary>
+        private async Task CloseWebSocketAsync(ClientWebSocket       webSocket,
+                                               WebSocketCloseStatus  status,
+                                               string                reason,
+                                               CancellationToken     ct = default)
+        {
+            try
+            {
+                using var closeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                closeCts.CancelAfter(CloseHandshakeTimeout);
+                await webSocket.CloseAsync(status, reason, closeCts.Token);
+            }
+            catch (Exception ex)
+            {
+                // The peer does not answer the close frame - end the socket hard,
+                // otherwise the teardown blocks indefinitely.
+                _logger.LogDebug(ex, "Close handshake not completed, aborting the socket");
+                webSocket.Abort();
+            }
+        }
+
         private async Task ConnectInternalAsync(CancellationToken ct)
         {
             if (await ConnectOnceAsync(ct))
@@ -1482,7 +1511,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
             {
                 // Connect the WebSocket
                 var webSocket = new ClientWebSocket();
-                webSocket.Options.AddSubProtocol("xmpp");  // RFC 7395
+                webSocket.Options.AddSubProtocol(WebSocketSubprotocol);
 
                 // Always installed now, and not only when the caller has an opinion
                 // about the certificate. This callback is the only place .NET hands
@@ -1539,6 +1568,25 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                     throw new XMPPProtocolException(
                               $"Establishing the connection to {WebSocketUri} failed: {ex.Message}",
                               ex);
+                }
+
+                // RFC 7395, section 3.1: when the server has not chosen "xmpp",
+                // this is no XMPP connection and the client MUST close it. An
+                // answer that names something nobody offered is refused by
+                // ClientWebSocket itself; one that names nothing is not, because
+                // RFC 6455 allows it. That leaves null as the only other value.
+                if (webSocket.SubProtocol is null)
+                {
+
+                    await CloseWebSocketAsync(webSocket,
+                                              WebSocketCloseStatus.ProtocolError,
+                                              $"The subprotocol '{WebSocketSubprotocol}' was not chosen",
+                                              ct);
+
+                    throw new XMPPProtocolException(
+                              $"{WebSocketUri} is a WebSocket, but not one for XMPP: the server did not " +
+                              $"choose the subprotocol '{WebSocketSubprotocol}' (RFC 7395, section 3.1).");
+
                 }
 
                 _logger.LogInformation("WebSocket connected");
@@ -8086,18 +8134,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 {
                     await SendAsync("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
 
-                    try
-                    {
-                        using var closeCts = new CancellationTokenSource(CloseHandshakeTimeout);
-                        await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Goodbye", closeCts.Token);
-                    }
-                    catch (Exception ex)
-                    {
-                        // The peer does not answer the close frame - end the socket hard,
-                        // otherwise the teardown blocks indefinitely.
-                        _logger.LogDebug(ex, "Close handshake not completed, aborting the socket");
-                        webSocket.Abort();
-                    }
+                    await CloseWebSocketAsync(webSocket, WebSocketCloseStatus.NormalClosure, "Goodbye");
                 }
             }
             catch (Exception ex)

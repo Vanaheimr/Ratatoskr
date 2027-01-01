@@ -367,6 +367,7 @@ whose Python strings are code points by nature — in `XMPPConformanceTests`,
 | Area | Status |
 |------|--------|
 | Subprotocol `xmpp`, `<open/>`/`<close/>` framing | ✅ |
+| A server that does not choose `xmpp` (§3.1) | ✅ The client closes the WebSocket with 1002 (Protocol Error) before it has sent anything of XMPP, and says so. Until 1 Jan 2027 it began a stream there and reported a timeout |
 | Close handshake | ✅ `<close/>` is sent, then up to 3 s of waiting for the other side, then the socket is torn down |
 | Endpoint discovery (XEP-0156 / `host-meta`) | ✅ With no endpoint given, `https://<domain>/.well-known/host-meta.json` and then `.../host-meta` are read — over HTTPS, checked at the address the answer came from and not only at the one requested (D139); only `wss://` addresses are taken. With no find it stays at `wss://<domain>:5443/ws` |
 | Dial address (`DialAddress`) | ✅ The address the TCP connection goes to, given by hand instead of asking DNS - the endpoint keeps naming the origin, so the TLS server name and the Host field still say what the server is, and only the port of the endpoint is used. For a server reachable at an address that is not its name: a test server for `jabber.test` on the loopback. Without it the only way there was to put `localhost` into the endpoint, which asks for an origin the certificate does not cover and is refused with 421 by any server keeping to RFC 9110, Section 7.4 - Hermod does since `6c94974d`. The certificate check is the same either way (D143) |
@@ -740,13 +741,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1561
+far sides have always lived. No server has to be set up for any of it — 1569
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1558 | 3 |
-| Debian 13 | 1560 | 1 |
+| Windows | 1566 | 3 |
+| Debian 13 | 1568 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the
