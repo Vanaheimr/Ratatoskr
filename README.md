@@ -720,7 +720,7 @@ submodules that would bring them: `../Hermod`, `../Styx` and `../TOTP.NET` —
 which Hermod references, the latter since 28 Dec 2026 — and
 `../MetrologicalCBOR.NET`, which Styx has referenced since 20 Dec 2026.
 
-NUnit 5.0.0, NUnit3TestAdapter 6.3.1, Test.Sdk 18.12.0. The fixtures are
+NUnit 5.1.0, NUnit3TestAdapter 6.3.1, Test.Sdk 18.12.0. The fixtures are
 grouped by topic; the namespace stays flat,
 `org.GraphDefined.Vanaheimr.Ratatoskr.Tests`, and the folders only group:
 
@@ -1525,4 +1525,4 @@ which stood here while `CapsExchangeTests` had long been checking it.
 
 Apache License, Version 2.0 — see [LICENSE](LICENSE).
 
-Copyright (c) 2010-2026 GraphDefined GmbH &lt;achim.friedland@graphdefined.com&gt;
+Copyright (c) 2010-2027 GraphDefined GmbH &lt;achim.friedland@graphdefined.com&gt;
