@@ -868,14 +868,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
                 // XEP-0220, step 1: identify oneself unsolicited. The key binds
                 // to the stream ID the peer has just handed out.
-                if (RequiresDialback && secret is not null && StreamId is not null)
-                    await sendFrame(
-                              $"<db:result xmlns:db='{DialbackKey.Namespace}' " +
-                              $"from='{XmlEscaping.Escape(LocalDomain)}' " +
-                              $"to='{XmlEscaping.Escape(RemoteDomain!)}'>" +
-                              DialbackKey.Generate(secret, RemoteDomain!, LocalDomain, StreamId) +
-                              "</db:result>",
-                              cancellationToken);
+                await PresentDialbackKeyAsync(cancellationToken);
 
                 return true;
 
@@ -962,6 +955,50 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         #endregion
 
+        #region (private) PresentDialbackKeyAsync(CancellationToken)
+
+        /// <summary>
+        /// The id of the stream our dialback key has gone out for.
+        /// </summary>
+        private String? keyPresentedFor;
+
+        /// <summary>
+        /// XEP-0220, step 1: presents our key, if this stream identifies itself
+        /// by dialback - and that once.
+        /// </summary>
+        /// <remarks>
+        /// Two places lead here: the stream header of the peer, and its
+        /// features when those have to be waited for. Both sent the key until
+        /// 1 Jan 2027, so without SASL-EXTERNAL and bidi it went out twice. The
+        /// peer then asked back twice, and if the second time failed, it ended
+        /// a stream that was identified already and carrying messages.
+        ///
+        /// Remembered is the stream id and not a yes, because that is what the
+        /// key holds for.
+        /// </remarks>
+        private async Task PresentDialbackKeyAsync(CancellationToken cancellationToken)
+        {
+
+            if (!RequiresDialback || secret is null || StreamId is null)
+                return;
+
+            if (keyPresentedFor == StreamId)
+                return;
+
+            keyPresentedFor = StreamId;
+
+            await sendFrame(
+                      $"<db:result xmlns:db='{DialbackKey.Namespace}' " +
+                      $"from='{XmlEscaping.Escape(LocalDomain)}' " +
+                      $"to='{XmlEscaping.Escape(RemoteDomain!)}'>" +
+                      DialbackKey.Generate(secret, RemoteDomain!, LocalDomain, StreamId) +
+                      "</db:result>",
+                      cancellationToken);
+
+        }
+
+        #endregion
+
         #region SASL-EXTERNAL (RFC 6120, section 6; XEP-0178)
 
         /// <summary>
@@ -1013,14 +1050,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             }
 
             // No EXTERNAL - then the other way, if it is intended.
-            if (RequiresDialback && secret is not null && StreamId is not null)
-                await sendFrame(
-                          $"<db:result xmlns:db='{DialbackKey.Namespace}' " +
-                          $"from='{XmlEscaping.Escape(LocalDomain)}' " +
-                          $"to='{XmlEscaping.Escape(RemoteDomain!)}'>" +
-                          DialbackKey.Generate(secret, RemoteDomain!, LocalDomain, StreamId) +
-                          "</db:result>",
-                          cancellationToken);
+            await PresentDialbackKeyAsync(cancellationToken);
 
             return true;
 

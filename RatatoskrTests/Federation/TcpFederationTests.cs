@@ -188,6 +188,33 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region OneConnectionIsVerifiedOnceOverTcp()
+
+        /// <summary>
+        /// One connection asks back once, and not once more for the same key.
+        /// </summary>
+        [Test]
+        public async Task OneConnectionIsVerifiedOnceOverTcp()
+        {
+
+            var alice     = await ConnectAsync(_left,  "alice");
+            var bob       = await ConnectAsync(_right, "bob");
+
+            var received  = new List<XMPPMessage>();
+            bob.OnMessage += (timestamp, sender, m, ct) => { received.Add(m); return Task.CompletedTask; };
+
+            await alice.SendMessageAsync(bob.BareJid, "Hello");
+
+            // A stream is read in order: once the message is here, every key
+            // that went out before it has been checked.
+            await WaitFor(() => received.Count > 0, "the message on the other server");
+
+            Assert.That(_rightLinks.DialbackVerificationCount, Is.EqualTo(1));
+
+        }
+
+        #endregion
+
         #region TheAnswerFindsItsWayBackOverTcp()
 
         [Test]

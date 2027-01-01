@@ -1064,6 +1064,43 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region TheDialbackKeyIsPresentedOnce(canOfferExternal, useBidi)
+
+        /// <summary>
+        /// The dialback key goes out once per stream, whether the features
+        /// have to be waited for or not.
+        /// </summary>
+        /// <remarks>
+        /// Presented twice it is checked twice. The stream is identified after
+        /// the first answer and carries messages, and a second answer of
+        /// <c>invalid</c> - the check needs a connection of its own, and that
+        /// may fail - still ended it.
+        /// </remarks>
+        [TestCase(false, false)]
+        [TestCase(true,  false)]
+        [TestCase(false, true)]
+        public async Task TheDialbackKeyIsPresentedOnce(Boolean canOfferExternal, Boolean useBidi)
+        {
+
+            var stream = S2SStream.Initiate("left.example", "right.example", Send,
+                                            secret:            "s3cr3tf0rd14lb4ck",
+                                            canOfferExternal:  canOfferExternal,
+                                            useBidi:           useBidi);
+
+            await stream.OpenAsync();
+            await stream.ProcessFrameAsync(OpenFrom("right.example", to: "left.example", id: "s-1"));
+            await stream.ProcessFrameAsync(
+                      "<stream:features xmlns:stream='http://etherx.jabber.org/streams'>" +
+                      "<dialback xmlns='urn:xmpp:features:dialback'><required/></dialback>" +
+                      "</stream:features>");
+
+            Assert.That(_sent.Count(frame => frame.StartsWith("<db:result", StringComparison.Ordinal)),
+                        Is.EqualTo(1));
+
+        }
+
+        #endregion
+
         #region WaitingForAStreamThatNeverOpens_GivesUp()
 
         /// <summary>
