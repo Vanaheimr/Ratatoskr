@@ -1407,7 +1407,9 @@ await client.EnableOmemoAsync(store, legacy: true);   // afterwards
   as changed, and one that was refused in one is refused in both. Otherwise it
   would be enough to offer the older version to get around a refusal
 - **"Does no OMEMO" needs two answers.** A message in the clear hangs on it, so
-  silence about either version is silence
+  silence about either version is silence. A device list that is pushed arrives on
+  `OnOmemoDeviceListChanged`, one of the older version on
+  `OnLegacyOmemoDeviceListChanged`
 - **Switched off again, the device has to leave the list**:
   `WithdrawLegacyOmemoDeviceAsync` takes it out. As long as it stands there,
   others encrypt to a device that cannot read them

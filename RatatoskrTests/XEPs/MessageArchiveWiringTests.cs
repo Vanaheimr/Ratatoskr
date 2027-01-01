@@ -168,6 +168,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
                                                         "<header sid='7'/><payload>AAAA</payload>" +
                                                     "</encrypted><body>This one is encrypted</body>"));
 
+                // The older version, which this client does not speak: that it
+                // was encrypted can be seen all the same.
+                await session.SendAsync(Result("3", "<encrypted xmlns='eu.siacs.conversations.axolotl'>" +
+                                                        "<header sid='7'><key rid='8'>AAAA</key><iv>AAAA</iv></header><payload>AAAA</payload>" +
+                                                    "</encrypted><body>This one is encrypted as well</body>"));
+
+                // And only keys in it, which is nothing said.
+                await session.SendAsync(Result("4", "<encrypted xmlns='eu.siacs.conversations.axolotl'>" +
+                                                        "<header sid='7'><key rid='8'>AAAA</key><iv>AAAA</iv></header>" +
+                                                    "</encrypted>"));
+
                 await session.SendAsync($"<iq type='result' id='{iq.Attribute("id")!.Value}'>" +
                                             "<fin xmlns='urn:xmpp:mam:2' complete='true'/>" +
                                         "</iq>");
@@ -177,7 +188,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
             var page = await client.QueryArchiveAsync(max: 10, before: "");
 
             Assert.That(page?.Messages.Select(entry => entry.Message.MessageId),
-                        Is.EqualTo(new[] { "m1", "m2" }),
+                        Is.EqualTo(new[] { "m1", "m2", "m3", "m4" }),
                         "The results did not reach the query they belong to.");
 
             Assert.Multiple(() =>
@@ -188,6 +199,11 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
                 Assert.That(page.Messages[1].Encrypted,      Is.True,
                             "The sentence for clients that cannot read it would pass for what was said.");
+
+                Assert.That(page.Messages[2].Encrypted,      Is.True,
+                            "And so would the one beside the older version.");
+
+                Assert.That(page.Messages[3].Encrypted,      Is.False);
 
             });
 

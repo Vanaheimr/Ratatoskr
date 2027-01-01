@@ -548,10 +548,17 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             Assert.That((await alice.SendEncryptedMessageAsync(Jid("bob"), "Hello?")).NoOmemoThere, Is.True);
 
+            var told   = new ConcurrentQueue<(JID Who, OmemoDeviceList Devices)>();
+
+            alice.Connection.OnLegacyOmemoDeviceListChanged += (_, _, who, devices, _) => { told.Enqueue((who, devices)); return Task.CompletedTask; };
+
             var bob    = await new OldClient(bobsClient).Announce();
 
             await WaitFor(() => alice.Connection.LegacyOmemoDeviceLists.Get(Jid("bob"))?.Lookup == PepLookup.Published,
                           "the notification about Bob's devices at Alice");
+
+            await WaitFor(() => told.Any(list => list.Who == Jid("bob") && list.Devices.Contains(bob.Omemo.Identity.DeviceId)),
+                          "the event that says so");
 
             Assert.That((await alice.SendEncryptedMessageAsync(Jid("bob"), "Hello!")).Legacy, Is.True);
 

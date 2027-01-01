@@ -42,7 +42,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
     /// The message itself, as it was when it was archived.
     /// </param>
     /// <param name="Encrypted">
-    /// Whether it was sent encrypted (XEP-0384). <b>Its text is then not what was
+    /// Whether it was sent encrypted (XEP-0384), in either version - also where
+    /// the older one is not spoken here. <b>Its text is then not what was
     /// said</b> but at most a sentence for clients that cannot read it: nothing
     /// that comes out of an archive is decrypted here. A message that only carries
     /// keys says nothing and does not count.
@@ -346,7 +347,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                            MessageRetraction.RetractedId(inner)
                        ),
 
-                       OmemoEncryptedElement.TryRead(inner, out var encrypted) && encrypted!.Payload is not null
+                       (OmemoEncryptedElement.TryRead(inner,         out var encrypted) && encrypted!.Payload is not null) ||
+                       (LegacyOmemoProtocol.  TryRead(inner, ownJid, out var older)     && older!.    Payload is not null)
 
                    );
 

@@ -4918,6 +4918,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         public event OnXMPPConnectionOmemoDeviceListChangedDelegate? OnOmemoDeviceListChanged;
 
         /// <summary>
+        /// The same for the older version of OMEMO, while that is spoken here - see
+        /// <see cref="LegacyOmemo"/>.
+        /// </summary>
+        /// <remarks>
+        /// An event of its own, because the two lists are two answers: a device in
+        /// this one can be written to only where the older version is on.
+        /// </remarks>
+        public event OnXMPPConnectionOmemoDeviceListChangedDelegate? OnLegacyOmemoDeviceListChanged;
+
+        /// <summary>
         /// One's own device identifier, as soon as it is settled - on it hangs the
         /// re-entry per section 5.2.
         /// </summary>
@@ -5778,6 +5788,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 return;
 
             LegacyOmemoDeviceLists.Remember(from, list, PepLookup.Published);
+
+            await OnLegacyOmemoDeviceListChanged.InvokeAllAsync(handler => handler(Timestamp.Now, this, from, list!, ConnectionToken), _logger);
 
             var own = LegacyOmemo.Identity.DeviceId;
 
