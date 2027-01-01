@@ -86,17 +86,28 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         /// same domain are permitted. At the numbers this is about, looking
         /// through costs nothing.
         /// </remarks>
-        private readonly List<InboundLink>                _inbound    = [];
+        private readonly List<S2SStream>                  _inbound    = [];
 
         /// <summary>
-        /// An accepted stream together with the connection it lies on.
+        /// Every connection that is open for a stream, accepted or dialled,
+        /// from before its handshake until it is closed.
         /// </summary>
         /// <remarks>
-        /// The connection belongs with it, because the shutdown has to close
-        /// it. An <see cref="S2SStream"/> alone can be aborted, but the socket
-        /// would stay open - and the peer would take it for usable.
+        /// The shutdown has to close them: an <see cref="S2SStream"/> can be
+        /// aborted, but the socket beneath it would stay open - and the peer
+        /// would take it for usable.
+        ///
+        /// Apart from the streams, because a connection is there before its
+        /// stream is. Whoever came in just as the shutdown was going through
+        /// the streams was in no list yet, and stayed open.
         /// </remarks>
-        private sealed record InboundLink(S2SStream Stream, TcpClient Client);
+        private readonly HashSet<TcpClient>               _open       = [];
+
+        /// <summary>
+        /// Set by the shutdown, under the lock: from then on no connection is
+        /// added to <see cref="_open"/>.
+        /// </summary>
+        private Boolean _isShutDown;
 
         private Int32 _inboundCounter;
         private Int32 _dialbackVerifications;
@@ -378,7 +389,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         private IReadOnlyList<S2SStream> InboundStreams()
         {
             lock (_lock)
-                return [.. _inbound.Select(l => l.Stream)];
+                return [.. _inbound];
         }
 
         #endregion
@@ -520,6 +531,30 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         #endregion
 
+        #region (private) TryKeep(client) / Close(client)
+
+        /// <summary>
+        /// Takes a connection into those the shutdown closes.
+        /// </summary>
+        /// <returns>false when the shutdown has been; then it is not wanted any more.</returns>
+        private Boolean TryKeep(TcpClient client)
+        {
+            lock (_lock)
+                return !_isShutDown && _open.Add(client);
+        }
+
+        private void Close(TcpClient client)
+        {
+
+            lock (_lock)
+                _open.Remove(client);
+
+            try { client.Dispose(); } catch { /* never mind */ }
+
+        }
+
+        #endregion
+
         #region (private) AcceptLoopAsync()
 
         private async Task AcceptLoopAsync()
@@ -537,6 +572,13 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 catch (Exception)
                 {
                     // The listener has ended - that is that.
+                    return;
+                }
+
+                // Accepted, and the shutdown was faster.
+                if (!TryKeep(client))
+                {
+                    Close(client);
                     return;
                 }
 
@@ -608,10 +650,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                                  externalIdentity:  IdentityCheckFor(peerCertificate),
                                  offerBidi:         OfferBidirectionalStreams);
 
-                var link = new InboundLink(stream, client);
-
                 lock (_lock)
-                    _inbound.Add(link);
+                    _inbound.Add(stream);
 
                 try
                 {
@@ -620,7 +660,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 finally
                 {
                     lock (_lock)
-                        _inbound.Remove(link);
+                        _inbound.Remove(stream);
                 }
 
             }
@@ -630,8 +670,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             }
             finally
             {
-                try { net?.Dispose(); }   catch { /* never mind */ }
-                try { client.Dispose(); } catch { /* never mind */ }
+                try { net?.Dispose(); } catch { /* never mind */ }
+                Close(client);
             }
 
         }
@@ -749,10 +789,16 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                                                             CancellationToken  cancellationToken)
         {
 
+            var client       = new TcpClient();
+            var established  = false;
+
             try
             {
 
-                var client = new TcpClient();
+                // Nobody would close what is dialled after the shutdown.
+                if (!TryKeep(client))
+                    return null;
+
                 await client.ConnectAsync(peer.Host, peer.Port, cancellationToken);
 
                 using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -761,10 +807,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 var net = await WrapAsync(client, peer, remoteDomain, handshakeCts.Token);
 
                 if (net is null)
-                {
-                    DropOutbound(remoteDomain, slot);
                     return null;
-                }
 
                 var stream = S2SStream.Initiate(
                                  _localServer.Domain,
@@ -792,7 +835,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 _ = PumpAsync(net, stream, () =>
                     {
                         DropOutbound(remoteDomain, slot);
-                        try { client.Dispose(); } catch { /* never mind */ }
+                        Close(client);
                     });
 
                 await stream.OpenAsync(cancellationToken);
@@ -800,17 +843,29 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 if (!await stream.WaitUntilReadyAsync(HandshakeTimeout, cancellationToken))
                 {
                     await stream.AbortAsync("The setup was not completed");
-                    DropOutbound(remoteDomain, slot);
                     return null;
                 }
+
+                established = true;
 
                 return stream;
 
             }
             catch (Exception)
             {
-                DropOutbound(remoteDomain, slot);
                 return null;
+            }
+            finally
+            {
+
+                // Whatever it failed on: a connection without a stream is of no
+                // use, and the peer shall not wait on it.
+                if (!established)
+                {
+                    DropOutbound(remoteDomain, slot);
+                    Close(client);
+                }
+
             }
 
         }
@@ -1198,12 +1253,46 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         public async ValueTask DisposeAsync()
         {
 
+            List<S2SStream>         inbound;
+            List<Task<S2SStream?>>  outbound;
+            List<TcpClient>         open;
+
+            // In one step with the list of what is open: what is not in it from
+            // here on is turned away by TryKeep.
+            lock (_lock)
+            {
+
+                if (_isShutDown)
+                    return;
+
+                _isShutDown  = true;
+
+                inbound      = [.. _inbound];
+                open         = [.. _open];
+                outbound     = [.. _outbound.Values
+                                            .Select(slot => slot.Connecting)
+                                            .Where(task => task is not null)
+                                            .Cast<Task<S2SStream?>>()];
+
+            }
+
             await _cts.CancelAsync();
 
             try { _listener.Stop(); }
             catch { /* never mind */ }
 
-            // Close accepted connections explicitly. Cancelling the token alone
+            // First the streams, so that they end for the reason there is, and
+            // not because their connection has gone.
+            foreach (var stream in inbound)
+                await stream.AbortAsync("The server is shutting down");
+
+            foreach (var task in outbound)
+            {
+                if (task.IsCompletedSuccessfully && task.Result is { } stream)
+                    await stream.AbortAsync("The server is shutting down");
+            }
+
+            // Then the connections, explicitly. Cancelling the token alone
             // does not suffice: the read on a socket does not break off
             // reliably with it, the loop stays standing until the peer hangs up
             // - and until then *it* takes the connection for usable and keeps
@@ -1214,32 +1303,18 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             // seconds over the long since dead socket. Between two instances of
             // this server it never showed, because there both sides disappear
             // at the same time.
-            List<InboundLink> inbound;
-
-            lock (_lock)
-            {
-                inbound = [.. _inbound];
-                _inbound.Clear();
-            }
-
-            foreach (var link in inbound)
-            {
-                await link.Stream.AbortAsync("The server is shutting down");
-                try { link.Client.Dispose(); } catch { /* never mind */ }
-            }
-
-            List<Task<S2SStream?>> outbound;
-
-            lock (_lock)
-                outbound = [.. _outbound.Values
-                                        .Select(slot => slot.Connecting)
-                                        .Where(task => task is not null)
-                                        .Cast<Task<S2SStream?>>()];
+            //
+            // The ones we dialled as well. They were only aborted until 1 Jan
+            // 2027, and stayed open until the peer hung up.
+            foreach (var client in open)
+                Close(client);
 
             foreach (var task in outbound)
             {
-                // With a time limit: a hanging connection setup must not block
-                // the shutdown. Without it a failed test turned into a test run
+                // Whoever was still setting up has lost the connection for it
+                // and ends by that. The time limit is for the resolution of an
+                // address, which has no connection: it must not block the
+                // shutdown. Without it a failed test turned into a test run
                 // that stood still.
                 try
                 {
