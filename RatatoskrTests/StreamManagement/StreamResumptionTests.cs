@@ -589,6 +589,46 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region AResumedStream_IsStillAskedForSubscriptions()
+
+        /// <summary>
+        /// RFC 6121, section 3.1.3 over XEP-0198: a subscription request reaches a
+        /// resumed resource, without it sending a presence again.
+        /// </summary>
+        /// <remarks>
+        /// A request goes to the resources that have become available, and the
+        /// resumed one has - on the stream before. Were that not carried over, it
+        /// would hear of no request until its next sign-on.
+        /// </remarks>
+        [Test]
+        public async Task AResumedStream_IsStillAskedForSubscriptions()
+        {
+
+            var alice    = await ConnectClientAsync(reconnectDelay: TimeSpan.FromMilliseconds(200));
+            var full     = alice.FullJid!.ToString();
+            var session  = Server.SessionOf(full)!;
+
+            var requests = 0;
+            alice.OnSubscriptionRequest += (timestamp, sender, from, status, ct) => { Interlocked.Increment(ref requests); return Task.CompletedTask; };
+
+            await WaitFor(() => alice.StreamManagement?.CanResume == true && session.IsAvailable,
+                          "a promised resumption");
+
+            await KillAndAwaitParked(session);
+
+            await WaitFor(() => Server.SessionOf(full) is { } s && s != session && s.IsOpen,
+                          "the resumed session",
+                          TimeSpan.FromSeconds(20));
+
+            var bob      = await ConnectClientAsync("bob");
+            await bob.AddContactAsync(alice.BareJid, "Alice");
+
+            await WaitFor(() => Volatile.Read(ref requests) > 0, "the request at the resumed resource");
+
+        }
+
+        #endregion
+
         #region AResumedStream_IsAskedWhereNothingWasCarriedOver()
 
         /// <summary>

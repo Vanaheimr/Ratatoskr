@@ -6781,14 +6781,25 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             // Appendix A, table 6: if a request of this sender is already there,
             // it shall not be delivered a second time.
             if (!account.RememberSubscriptionRequest(fromBareJid, stanza,
-                                                     MaxStoredSubscriptionRequests))
+                                                     MaxStoredSubscriptionRequests,
+                                                     out var number))
             {
                 return;
             }
 
             // No roster entry: the security warning of the same section forbids
             // it expressly as long as no consent has been given.
-            await RouteToAsync(toBareJid, stanza);
+            //
+            // To the available resources (rule 4), and not to every connection:
+            // one that is still signing on is given everything kept as soon as its
+            // first presence arrives. Delivering to it here as well asked the
+            // contact twice. One that was given more than this number already has
+            // found the request among those kept.
+            foreach (var resource in SessionsOf(toBareJid))
+            {
+                if (resource.SubscriptionRequestsGiven is Int64 given && given < number)
+                    await resource.SendAsync(stanza);
+            }
 
         }
 
@@ -6809,8 +6820,8 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
             if (session.Account is not { } account)
                 return;
 
-            foreach (var request in account.PendingSubscriptionRequests)
-                await session.SendAsync(request.Value);
+            foreach (var request in account.HandOverSubscriptionRequests(session))
+                await session.SendAsync(request);
 
         }
 

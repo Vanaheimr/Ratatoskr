@@ -201,6 +201,26 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         public Boolean IsAvailable { get; private set; }
 
         /// <summary>
+        /// Up to which number this resource has been given the subscription
+        /// requests of its account - or null as long as it has not become
+        /// available (RFC 6121, section 3.1.3, rule 4).
+        /// </summary>
+        /// <remarks>
+        /// Null again with every sign-off: the next time it becomes available it
+        /// is given all of them once more.
+        /// </remarks>
+        internal Int64? SubscriptionRequestsGiven
+        {
+            get {
+                var given = Interlocked.Read(ref _subscriptionRequestsGiven);
+                return given < 0 ? null : given;
+            }
+            set => Interlocked.Exchange(ref _subscriptionRequestsGiven, value ?? -1);
+        }
+
+        private Int64 _subscriptionRequestsGiven = -1;
+
+        /// <summary>
         /// XEP-0115 with XEP-0163, section 4.2: what this resource answered
         /// when it was asked what it understands - or null as long as nothing
         /// has been answered.
@@ -475,6 +495,10 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 LastPresence            = available ? stanza : null;
                 HasSentInitialPresence  = true;
                 IsAvailable             = available;
+
+                if (!available)
+                    SubscriptionRequestsGiven = null;
+
                 PresencePriority        = available ? ReadPriority(stanza) : 0;
 
                 // The emptying of the directed presence list does not stand here
@@ -508,8 +532,9 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 if (!IsAvailable)
                     return false;
 
-                IsAvailable   = false;
-                LastPresence  = null;
+                IsAvailable                = false;
+                LastPresence               = null;
+                SubscriptionRequestsGiven  = null;
 
                 return true;
 
@@ -784,6 +809,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 // nevertheless no longer report it to them as present.
                 HasSentInitialPresence     = previous.HasSentInitialPresence;
                 IsAvailable                = previous.IsAvailable;
+                SubscriptionRequestsGiven  = previous.SubscriptionRequestsGiven;
                 LastPresence               = previous.LastPresence;
 
                 // A resumed stream is the same client with the same answer in

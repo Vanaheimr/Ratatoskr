@@ -35,6 +35,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
         private readonly List<RosterEntry> _roster = [];
         private readonly Dictionary<String, String> _pendingRequests = new(StringComparer.OrdinalIgnoreCase);
+        private Int64 _lastRequestNumber;
         private readonly List<OfflineMessage> _offlineMessages = [];
         private readonly Lock _lock = new();
 
@@ -321,10 +322,27 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
         public Boolean RememberSubscriptionRequest(String   fromBareJid,
                                                    String   stanza,
                                                    Int32    maxStored = Int32.MaxValue)
+
+            => RememberSubscriptionRequest(fromBareJid, stanza, maxStored, out _);
+
+        /// <summary>
+        /// The same, and says as which one it was kept.
+        /// </summary>
+        /// <param name="number">
+        /// The running number of the request. Together with
+        /// <see cref="HandOverSubscriptionRequests"/> it tells which resource has
+        /// been given this request already.
+        /// </param>
+        internal Boolean RememberSubscriptionRequest(String     fromBareJid,
+                                                     String     stanza,
+                                                     Int32      maxStored,
+                                                     out Int64  number)
         {
 
             lock (_lock)
             {
+
+                number = _lastRequestNumber;
 
                 if (_pendingRequests.ContainsKey(fromBareJid) ||
                     _pendingRequests.Count >= maxStored)
@@ -333,6 +351,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
                 }
 
                 _pendingRequests[fromBareJid] = stanza;
+                number = ++_lastRequestNumber;
 
             }
 
@@ -340,6 +359,25 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Server
 
             return true;
 
+        }
+
+        /// <summary>
+        /// The requests kept for a resource that has just become available - and
+        /// notes down on it that it has been given them.
+        /// </summary>
+        /// <remarks>
+        /// <b>Both under one lock, and that is the point.</b> A request coming in at
+        /// this very moment is either among these or gets a higher number than the
+        /// one noted down here. Whoever delivers it can tell the two apart, and the
+        /// resource gets it once in either case.
+        /// </remarks>
+        internal IReadOnlyList<String> HandOverSubscriptionRequests(XMPPSession session)
+        {
+            lock (_lock)
+            {
+                session.SubscriptionRequestsGiven = _lastRequestNumber;
+                return [.. _pendingRequests.Values];
+            }
         }
 
         /// <summary>

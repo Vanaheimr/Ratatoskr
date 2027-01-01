@@ -326,6 +326,113 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         #endregion
 
+        #region AResourceStillSigningOn_IsAskedOnce()
+
+        /// <summary>
+        /// Rule 4 delivers to the <b>available</b> resources. One that is
+        /// connected and has sent no presence yet gets the request with its
+        /// presence, and not before it as well.
+        /// </summary>
+        /// <remarks>
+        /// That is every client for a moment while it signs on. A request
+        /// arriving in this moment was delivered twice, and a test that did not
+        /// even ask for it failed about once in fifteen runs on a busy machine.
+        /// </remarks>
+        [Test]
+        public async Task AResourceStillSigningOn_IsAskedOnce()
+        {
+
+            var alice = await ConnectClientAsync("alice");
+
+            Server.AddAccount("bob");
+
+            var (there, atThere)           = PreparedClient("bob");
+            await there.ConnectAsync();
+
+            var (signingOn, atSigningOn)   = PreparedClient("bob");
+            signingOn.Connection.Resource  = "second";
+            await signingOn.ConnectAsync();
+
+            await WaitFor(() => Server.SessionsOf(Bob).Count(s => s.IsAvailable) == 2, "both resources of Bob");
+
+            // Connected and not available - the state before the first presence.
+            await signingOn.Connection.SendRawAsync("<presence type='unavailable'/>");
+            await WaitFor(() => Server.SessionsOf(Bob).Count(s => s.IsAvailable) == 1, "the sign-off");
+
+            await alice.AddContactAsync(JID.Parse(Bob), "Bob");
+
+            await WaitFor(() => atThere.Count > 0, "the request at the available resource");
+            await WaitAgainst(() => atSigningOn.Count > 0, "a request at a resource that is not available");
+
+            await signingOn.Connection.SendRawAsync("<presence/>");
+
+            await WaitFor(() => atSigningOn.Count > 0, "the request that came with the presence");
+            await WaitAgainst(() => atSigningOn.Count > 1 || atThere.Count > 1, "the same request once more");
+
+        }
+
+        #endregion
+
+        #region ARequestArrivingWithThePresence_IsDeliveredOnce()
+
+        /// <summary>
+        /// The narrow case: the request has been kept and not yet delivered when
+        /// Bob becomes available, so he is given it with the others.
+        /// </summary>
+        /// <remarks>
+        /// The account says that it has changed at exactly this point, and that is
+        /// used here to hold the delivery up until Bob has the request.
+        /// </remarks>
+        [Test]
+        public async Task ARequestArrivingWithThePresence_IsDeliveredOnce()
+        {
+
+            var alice            = await ConnectClientAsync("alice");
+
+            Server.AddAccount("bob");
+
+            var (bob, requests)  = PreparedClient("bob");
+            await bob.ConnectAsync();
+            await WaitFor(() => Server.SessionsOf(Bob).Any(s => s.IsAvailable), "Bob");
+
+            await bob.Connection.SendRawAsync("<presence type='unavailable'/>");
+            await WaitFor(() => Server.SessionsOf(Bob).All(s => !s.IsAvailable), "the sign-off");
+
+            var account          = Server.GetAccount(Bob)!;
+            var onChanged        = account.OnChanged;
+            var heldUp           = false;
+
+            account.OnChanged    = changed => {
+
+                onChanged?.Invoke(changed);
+
+                if (heldUp || !changed.HasPendingRequestFrom(Alice))
+                    return;
+
+                heldUp = true;
+
+                bob.Connection.SendRawAsync("<presence/>").GetAwaiter().GetResult();
+                SpinWait.SpinUntil(() => requests.Count > 0, TimeSpan.FromSeconds(10));
+
+            };
+
+            await alice.AddContactAsync(JID.Parse(Bob), "Bob");
+
+            await WaitFor(() => requests.Count > 0, "the request");
+            Assert.That(heldUp, Is.True, "Nothing was held up, so this measures nothing.");
+
+            await WaitAgainst(() => requests.Count > 1, "the same request once more");
+
+            // And from here on Bob is available like anybody else.
+            var carol            = await ConnectClientAsync("carol");
+            await carol.AddContactAsync(JID.Parse(Bob), "Bob");
+
+            await WaitFor(() => requests.Count == 2, "a later request");
+
+        }
+
+        #endregion
+
         #region AFurtherRequest_IsNotDeliveredAgain()
 
         /// <summary>
