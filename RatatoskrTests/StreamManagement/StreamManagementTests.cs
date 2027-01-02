@@ -64,6 +64,30 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
         }
 
+        /// <summary>
+        /// The outgoing counter of the client, once nothing of the connection
+        /// setup is on its way to it any more.
+        /// </summary>
+        /// <remarks>
+        /// The server counts a stanza when it arrives, the client only after
+        /// its sending has returned. Whoever reads the counter of the client
+        /// as soon as the server has seen something may therefore read it one
+        /// short: the answer to what the server asked last has arrived, and is
+        /// not counted yet. It is counted a moment later, and a test that waits
+        /// for "50 more than before" then finds 51 and waits in vain.
+        /// </remarks>
+        private static async Task<UInt32> SettledOutboundCountAsync(XMPPClient   client,
+                                                                    XMPPSession  session)
+        {
+
+            await WaitFor(() => session.StanzasReceivedFromClient > 0 &&
+                                session.StanzasReceivedFromClient == client.StreamManagement!.OutboundCount,
+                          "both sides to have counted the connection setup");
+
+            return client.StreamManagement!.OutboundCount;
+
+        }
+
         #endregion
 
 
@@ -182,10 +206,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             var (client, session) = await ConnectWithSmAsync();
 
-            await WaitFor(() => session.StanzasReceivedFromClient > 0,
-                          "stanzas from the client");
-
-            var before = client.StreamManagement!.OutboundCount;
+            var before = await SettledOutboundCountAsync(client, session);
 
             // An <r/> from the client to the server ...
             await client.RequestAckAsync();
@@ -216,10 +237,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             var (client, session) = await ConnectWithSmAsync();
 
-            await WaitFor(() => session.StanzasReceivedFromClient > 0,
-                          "stanzas from the client");
-
-            var before = client.StreamManagement!.OutboundCount;
+            var before = await SettledOutboundCountAsync(client, session);
 
             await client.SendMessageAsync(JID.Parse($"bob@{Server.Domain}"), "Hello");
 
@@ -251,10 +269,7 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr.Tests
 
             var (client, session) = await ConnectWithSmAsync();
 
-            await WaitFor(() => session.StanzasReceivedFromClient > 0,
-                          "stanzas from the client");
-
-            var before = client.StreamManagement!.OutboundCount;
+            var before = await SettledOutboundCountAsync(client, session);
 
             await Task.WhenAll(Enumerable.Range(0, 50)
                                          .Select(i => client.SendMessageAsync(JID.Parse($"bob@{Server.Domain}"), $"Message {i}")));
