@@ -128,10 +128,10 @@ jobs:
 
       # The same set the gate runs, and the same numbers it owes:
       #
-      #   windows-latest       1597 tests, 1594 passed, 3 skipped
-      #   debian-13-container  1597 tests, 1596 passed, 1 skipped
+      #   windows-latest       1601 tests, 1598 passed, 3 skipped
+      #   debian-13-container  1601 tests, 1600 passed, 1 skipped
       #
-      # Measured on 1 Jan 2027, as in the gate, and dated there for the same
+      # Measured on 2 Jan 2027, as in the gate, and dated there for the same
       # reason.
       #
       # The shared skip is a property that only exists in STARTTLS operation;

@@ -496,6 +496,14 @@ connection and then **says nothing**. An error arrives, a closed socket
 arrives — silence does not arrive, and without a deadline `ConnectAsync` would
 never return.
 
+What comes before the negotiation — address lookup, TCP, TLS and the WebSocket
+upgrade — has **30 seconds** together, for every attempt, those after a lost
+connection included. Until 2 Jan 2027 it had no limit, and a server or proxy
+that accepted the connection and never answered the upgrade held the client at
+"Connecting" for good. It is more than the 10 seconds of the other steps because
+the addresses of a name are tried one after the other, and Windows waits about
+21 seconds for one that does not answer.
+
 ## Spoofing protection
 
 The client checks the sender of three kinds of message before processing them:
@@ -741,13 +749,13 @@ RatatoskrTests/
 **This suite tests the library against itself.** Everything that needs a
 foreign implementation — Prosody, ejabberd and python-omemo as a reference —
 lives in the XMPPConformanceTests project, where the setups that produce those
-far sides have always lived. No server has to be set up for any of it — 1597
+far sides have always lived. No server has to be set up for any of it — 1601
 tests, of which the platform decides how many get an answer:
 
 | Platform | passed | skipped |
 |----------|-------:|--------:|
-| Windows | 1594 | 3 |
-| Debian 13 | 1596 | 1 |
+| Windows | 1598 | 3 |
+| Debian 13 | 1600 | 1 |
 
 The skip both share checks a property which exists only in STARTTLS operation,
 and the fixture is parameterised over the TLS modes, so in the other one the

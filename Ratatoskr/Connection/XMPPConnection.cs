@@ -402,6 +402,20 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
         internal TimeSpan IqTimeout { get; set; } = SetupTimeout;
 
         /// <summary>
+        /// How long one attempt may take until the WebSocket stands: looking up
+        /// the address, TCP, TLS and the answer to the upgrade request together.
+        /// </summary>
+        /// <remarks>
+        /// Longer than <see cref="SetupTimeout"/>, because the addresses of a name
+        /// are tried one after the other, and Windows gives one that answers
+        /// nothing about 21 seconds. With a limit below that, a server whose IPv6
+        /// is broken would never be reached at the IPv4 address it has as well.
+        ///
+        /// Settable for the tests only, as <see cref="IqTimeout"/> is.
+        /// </remarks>
+        internal TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
         /// The largest stanza that is read off the socket, in bytes.
         /// </summary>
         /// <remarks>
@@ -1555,19 +1569,37 @@ namespace org.GraphDefined.Vanaheimr.Ratatoskr
                 // in ClientWebSocket.ConnectAsync). The exception is preserved as
                 // the InnerException; the negotiation and login errors after it are
                 // not touched.
-                try
+                //
+                // ClientWebSocket has no time limit of its own. Somebody who takes
+                // the TCP connection and then says nothing held the attempt for
+                // ever, and with it every attempt that would have come after: the
+                // state stayed at "Connecting", after a lost connection as well.
+                using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
-                    if (dialInvoker is null)
-                        await webSocket.ConnectAsync(new Uri(WebSocketUri.ToString()), ct);
 
-                    else
-                        await webSocket.ConnectAsync(new Uri(WebSocketUri.ToString()), dialInvoker, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    throw new XMPPProtocolException(
-                              $"Establishing the connection to {WebSocketUri} failed: {ex.Message}",
-                              ex);
+                    connectCts.CancelAfter(ConnectTimeout);
+
+                    try
+                    {
+                        if (dialInvoker is null)
+                            await webSocket.ConnectAsync(new Uri(WebSocketUri.ToString()), connectCts.Token);
+
+                        else
+                            await webSocket.ConnectAsync(new Uri(WebSocketUri.ToString()), dialInvoker, connectCts.Token);
+                    }
+                    catch (Exception) when (connectCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        throw new XMPPProtocolException(
+                                  $"Timeout while connecting: {WebSocketUri} did not complete the WebSocket " +
+                                  $"handshake within {ConnectTimeout.TotalSeconds:0.#} seconds.");
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw new XMPPProtocolException(
+                                  $"Establishing the connection to {WebSocketUri} failed: {ex.Message}",
+                                  ex);
+                    }
+
                 }
 
                 // RFC 7395, section 3.1: when the server has not chosen "xmpp",
